@@ -2,6 +2,8 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
+const VERSION = 'SLH-v0.7';
+const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
 const FT = 3.28084;           // feet per meter
 const CENTER = { lat: 42.6, lon: -97.65 };   // middle of Cedar/Knox, used before a location exists
@@ -23,11 +25,13 @@ const state = {
   ready: false,
   gps: null,            // latest real GPS fix, kept even when searching from the map center
   center: false,        // search from map center instead of GPS
-  basemap: store('slhBase') === 'sat' ? 'sat' : 'map',
+  basemap: ['sections', 'map', 'sat'].includes(store('slhBase2')) ? store('slhBase2') : 'map',
   ngs: store('slhNgs') === '1',
+  names: store('slhNames') === '1',      // show surveyor last names
+  cty: store('slhCty') !== '0',          // county lines, labels and neighbor tint
   selMark: null,
 };
-const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], marks: null };
+const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], counties: [], marks: null };
 let V = null;           // last computed view
 let watchId = null;
 
@@ -56,7 +60,7 @@ function fmtDate(iso) {
 }
 function lsLabel(ls) {
   if (ls === 'BLM') return 'BLM';
-  const n = D.roster[ls];
+  const n = state.names && D.roster[ls];
   return n ? `${ls} · ${n}` : `${ls}`;
 }
 function fmtDist(m) {
@@ -106,10 +110,11 @@ function distToPolys(x, y, pp) {
 /* ---------- data ---------- */
 async function loadData() {
   const get = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-  const [sec, sur, ros, twp] = await Promise.all([
+  const [sec, sur, ros, twp, cty] = await Promise.all([
     get('data/sections_all.json'), get('data/surveys_all.json'),
     get('data/surveyors.json').catch(() => ({})),
     get('data/townships.json').catch(() => null),
+    get('data/counties.json').catch(() => null),
   ]);
   D.roster = ros || {};
   for (const f of (twp && twp.features) || []) {
@@ -118,7 +123,17 @@ async function loadData() {
     for (const poly of polys) for (const p of poly[0]) {
       if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1];
     }
-    D.townships.push({ name: f.name.replace(/^(.+) city$/i, 'City of $1'), county: f.county, polys, bbox: [a, b, c, d] });
+    const t = { name: f.name.replace(/^(.+) city$/i, 'City of $1'), county: f.county, polys, bbox: [a, b, c, d] };
+    D.townships.push(t);
+    if (/^City of /.test(t.name)) D.cities.push(t);
+  }
+  for (const f of (cty && cty.features) || []) {
+    const polys = f.type === 'Polygon' ? [f.coords] : f.coords;
+    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+    for (const poly of polys) for (const p of poly[0]) {
+      if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1];
+    }
+    D.counties.push({ name: f.name, polys, bbox: [a, b, c, d] });
   }
   for (const s of sec.sections) {
     const polys = s.type === 'Polygon' ? [s.coords] : s.coords;
@@ -127,6 +142,7 @@ async function loadData() {
       if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1];
     }
     const o = { key: keyOf(s.twp, s.rge, s.dir, s.sec), twp: +s.twp, rge: +s.rge, dir: s.dir, sec: +s.sec, polys, bbox: [a, b, c, d] };
+    o.county = countyAt((a + c) / 2, (b + d) / 2);
     D.sections.push(o); D.byKey.set(o.key, o);
   }
   const missing = new Set();
@@ -144,6 +160,11 @@ async function loadData() {
   D.meta = { collected: sur.generatedAt, nSections: D.sections.length, nSurveys: D.surveys.length, unmapped: missing.size };
 }
 
+function countyAt(lon, lat) {
+  for (const t of D.counties)
+    if (lon >= t.bbox[0] && lon <= t.bbox[2] && lat >= t.bbox[1] && lat <= t.bbox[3] && inPolys(lon, lat, t.polys)) return t.name;
+  return null;
+}
 function townshipAt(lon, lat) {
   for (const t of D.townships)
     if (lon >= t.bbox[0] && lon <= t.bbox[2] && lat >= t.bbox[1] && lat <= t.bbox[3] && inPolys(lon, lat, t.polys)) return t.name;
@@ -227,7 +248,8 @@ function compute() {
   const counts = new Map();
   for (const i of near) counts.set(i.s.key, (D.bySec.get(i.s.key) || []).filter(sv => passes(sv, f)).length);
 
-  V = { ref, proj, R, near, current, included, results, lsCount, counts, infoByKey, hasLoc };
+  const own = hasLoc ? (countyAt(ref.lon, ref.lat) || (current && current.s.county) || null) : null;
+  V = { ref, proj, R, near, current, included, results, lsCount, counts, infoByKey, hasLoc, own };
   return V;
 }
 
@@ -326,9 +348,10 @@ function renderHeader() {
     if (near && near.dist < 1000) L.textContent = 'Between sections';
     else L.textContent = 'Outside the data area';
   }
-  if (V.current) {
+  const tw = townshipAt(state.loc.lon, state.loc.lat);
+  if (V.own) A.textContent = `${V.own} County` + (tw ? ' · ' + tw : '');
+  else if (V.current) {
     const cedar = V.current.s.dir === 'E' || V.current.s.rge === 1;
-    const tw = townshipAt(state.loc.lon, state.loc.lat);
     A.textContent = (cedar ? 'Cedar County' : 'Knox County') + (tw ? ' · ' + tw : '');
   } else A.textContent = '';
   if (state.loc.source === 'gps') S.textContent = `GPS ±${Math.round(state.loc.acc * FT)} ft`;
@@ -345,7 +368,7 @@ function renderFilters() {
   const entries = [...V.lsCount.entries()];
   if (cur && !V.lsCount.has(cur)) entries.push([cur, 0]);
   entries.sort((a, b) => (a[0] === 'BLM' ? -1 : b[0] === 'BLM' ? 1 : (+a[0] - +b[0]) || String(a[0]).localeCompare(b[0])));
-  const sig = JSON.stringify(entries) + cur;
+  const sig = JSON.stringify(entries) + cur + state.names;
   if (sel.dataset.sig !== sig) {
     sel.innerHTML = `<option value="">All surveyors (${[...V.lsCount.values()].reduce((a, b) => a + b, 0)})</option>` +
       entries.map(([ls, n]) => `<option value="${esc(ls)}"${ls === cur ? ' selected' : ''}>${esc(lsLabel(ls))} (${n})</option>`).join('');
@@ -418,12 +441,15 @@ function renderMenu() {
   $('mPick').classList.toggle('hidden', state.center);
   $('optCenter').checked = state.center;
   $('lyNgs').checked = state.ngs;
+  $('lyCty').checked = state.cty;
+  $('optNames').checked = state.names;
+  $('mapNote').classList.toggle('hidden', !(state.basemap === 'map' && !CFG.cartoKey));
   for (const r of document.querySelectorAll('input[name=bm]')) r.checked = r.value === state.basemap;
   const nn = $('ngsNote');
   nn.classList.toggle('hidden', !(state.ngs && D.marks !== null && !D.ngsFile));
   nn.textContent = 'The monument file is not installed yet (data/ngs.json).';
   const m = D.meta;
-  $('dataInfo').innerHTML = `SLH-v0.6. Survey list collected ${esc((m.collected || '').slice(0, 10))}: ${m.nSurveys.toLocaleString()} surveys, ${m.nSections.toLocaleString()} section outlines.` +
+  $('dataInfo').innerHTML = `${VERSION}. Survey list collected ${esc((m.collected || '').slice(0, 10))}: ${m.nSurveys.toLocaleString()} surveys, ${m.nSections.toLocaleString()} section outlines.` +
     (m.unmapped ? ` ${m.unmapped} section${m.unmapped > 1 ? 's' : ''} named in surveys could not be placed on the map.` : '');
 }
 
@@ -434,7 +460,7 @@ const gWorld = document.createElementNS(NS, 'g');
 const gLabels = document.createElementNS(NS, 'g');
 svg.append(gTiles, gWorld, gLabels);
 const view = { cx: 0, cy: 0, s: 0.05, W: 300, H: 300 };
-let mapRef = null, labelRaf = 0, markPts = [];
+let mapRef = null, labelRaf = 0, markPts = [], townPts = [];
 
 function sizeMap() {
   const r = svg.getBoundingClientRect();
@@ -450,7 +476,21 @@ function applyView() {
 }
 
 /* satellite tiles (USGS imagery, public domain), placed on the same local meter grid */
-const TILE_URL = (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`;
+const HI = (window.devicePixelRatio || 1) > 1.5;
+const SRC = {
+  sat: { maxZ: 16, url: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`,
+    attrib: 'Imagery: USGS The National Map (USDA NAIP)' },
+  carto: { maxZ: 18, url: (z, x, y) => `https://basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}${HI ? '@2x' : ''}.png?key=${encodeURIComponent(CFG.cartoKey)}`,
+    attrib: '© OpenStreetMap contributors © CARTO' },
+  topo: { maxZ: 16, url: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/${z}/${y}/${x}`,
+    attrib: 'Map: USGS The National Map' },
+};
+function tileSrc() {
+  if (state.basemap === 'sat') return SRC.sat;
+  if (state.basemap === 'map') return CFG.cartoKey ? SRC.carto : SRC.topo;
+  return null;
+}
+const TILE_URL = (z, x, y) => tileSrc().url(z, x, y);
 let tileRef = null, tileZ = 0, tileCleanup = 0;
 const tileEls = new Map();
 const tx2lon = (x, z) => x / 2 ** z * 360 - 180;
@@ -459,13 +499,14 @@ const lon2tx = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
 const lat2ty = (lat, z) => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * 2 ** z); };
 function clearTiles() { gTiles.textContent = ''; tileEls.clear(); tileRef = null; }
 function updateTiles() {
-  if (state.basemap !== 'sat' || !mapRef) { if (gTiles.firstChild) clearTiles(); return; }
+  const src = tileSrc();
+  if (!src || !mapRef) { if (gTiles.firstChild) clearTiles(); return; }
   if (tileRef && (Math.abs(mapRef.lat0 - tileRef.lat0) > 0.07 || Math.abs(mapRef.lon0 - tileRef.lon0) > 0.1)) clearTiles();
   if (!tileRef) tileRef = { lat0: mapRef.lat0, lon0: mapRef.lon0, kx: mapRef.kx, ky: mapRef.ky };
   const { W, H, s, cx, cy } = view;
   const lonA = mapRef.lon0 + (cx - W / 2 / s) / mapRef.kx, lonB = mapRef.lon0 + (cx + W / 2 / s) / mapRef.kx;
   const latA = mapRef.lat0 - (cy + H / 2 / s) / mapRef.ky, latB = mapRef.lat0 - (cy - H / 2 / s) / mapRef.ky;   // south, north
-  let z = Math.min(16, Math.max(8, Math.ceil(Math.log2(156543.03 * Math.cos(mapRef.lat0 * Math.PI / 180) * s))));
+  let z = Math.min(src.maxZ, Math.max(8, Math.ceil(Math.log2(156543.03 * Math.cos(mapRef.lat0 * Math.PI / 180) * s))));
   let x0, x1, y0, y1;
   for (;; z--) {
     x0 = lon2tx(lonA, z); x1 = lon2tx(lonB, z); y0 = lat2ty(latB, z); y1 = lat2ty(latA, z);
@@ -494,9 +535,13 @@ function updateTiles() {
 }
 function applyBasemap() {
   svg.classList.toggle('sat', state.basemap === 'sat');
-  $('attrib').classList.toggle('hidden', state.basemap !== 'sat');
-  if (state.basemap !== 'sat') clearTiles();
+  svg.classList.toggle('road', state.basemap === 'map');
+  const src = tileSrc();
+  $('attrib').classList.toggle('hidden', !src);
+  if (src) $('attrib').textContent = src.attrib;
+  clearTiles();
   applyView();
+  if (V) renderMap();
 }
 function fitView() {
   sizeMap();
@@ -523,13 +568,35 @@ function lvl(n) { return n >= 6 ? 3 : n >= 3 ? 2 : n >= 1 ? 1 : 0; }
 function renderMap() {
   mapRef = V.proj;
   gWorld.textContent = '';
+  const proj = mapRef;
+  const projPolys = polys => polys.map(poly => poly.map(ring => ring.map(p => proj.fwd(p[0], p[1]))));
+  townPts = [];
+  if (state.basemap === 'sections') for (const c of D.cities) {
+    const pp = projPolys(c.polys);
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', pathD(pp)); p.setAttribute('class', 'city'); gWorld.appendChild(p);
+    let best = null, ba = -1;
+    for (const poly of pp) {
+      let a = 1e12, b = 1e12, cc = -1e12, d = -1e12;
+      for (const q of poly[0]) { if (q[0] < a) a = q[0]; if (q[0] > cc) cc = q[0]; if (q[1] < b) b = q[1]; if (q[1] > d) d = q[1]; }
+      if ((cc - a) * (d - b) > ba) { ba = (cc - a) * (d - b); best = [(a + cc) / 2, -(b + d) / 2]; }
+    }
+    if (best) townPts.push({ name: c.name.replace(/^City of /, ''), x: best[0], y: best[1] });
+  }
   const order = V.near.slice().sort((a, b) => (a.inside - b.inside) || (a.in - b.in));
   for (const i of order) {
     const p = document.createElementNS(NS, 'path');
     p.setAttribute('d', pathD(i.pp));
     p.setAttribute('class', 'sec' + (i.inside ? ' cur' : i.in ? ' in' : '') + (i.in || i.inside ? ' c' + lvl(V.counts.get(i.s.key) || 0) : '') +
-      (state.selected === i.s.key ? ' sel' : ''));
+      (state.selected === i.s.key ? ' sel' : '') +
+      (state.cty && V.own && i.s.county && i.s.county !== V.own ? ' oc' : ''));
     gWorld.appendChild(p);
+  }
+  if (state.cty) for (const c of D.counties) {
+    const d = pathD(projPolys(c.polys));
+    for (const cls of ['ctyCase', 'ctyLine']) {
+      const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('class', cls); gWorld.appendChild(p);
+    }
   }
   if (V.hasLoc) {
     if (V.R > 0 && !state.center) {
@@ -554,6 +621,38 @@ function drawLabels() {
   const { W, H, s, cx, cy } = view;
   const px = MI * s;                      // pixels per mile
   const sx = x => W / 2 + (x - cx) * s, sy = y => H / 2 + (y - cy) * s;
+  if (state.cty && D.counties.length && mapRef) {
+    for (const c of D.counties) {
+      let best = null, bd = 1e9;
+      const inside = x => {
+        const e = cx + (x - W / 2) / s, n = -(cy + (20 - H / 2) / s);
+        return inPolys(mapRef.lon0 + e / mapRef.kx, mapRef.lat0 + n / mapRef.ky, c.polys);
+      };
+      for (let k = 0; k < 40; k++) {
+        const x = 8 + (W - 16) * k / 39;
+        if (!inside(x) || !inside(x - 78) || !inside(x + 78)) continue;   // whole label stays inside its county
+        const dd = Math.abs(x - W / 2);
+        if (dd < bd) { bd = dd; best = x; }
+      }
+      if (best === null) for (let k = 0; k < 40; k++) {
+        const x = 8 + (W - 16) * k / 39;
+        if (!inside(x)) continue;
+        const dd = Math.abs(x - W / 2);
+        if (dd < bd) { bd = dd; best = x; }
+      }
+      if (best === null) continue;
+      const t = document.createElementNS(NS, 'text');
+      t.setAttribute('class', 'ctyName'); t.setAttribute('x', best); t.setAttribute('y', 20);
+      t.textContent = c.name.toUpperCase() + ' COUNTY'; gLabels.appendChild(t);
+    }
+  }
+  if (state.basemap === 'sections' && px >= 16) for (const q of townPts) {
+    const x = sx(q.x), y = sy(q.y);
+    if (x < -60 || y < -20 || x > W + 60 || y > H + 20) continue;
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('class', 'townName'); t.setAttribute('x', x); t.setAttribute('y', y - (px >= 32 ? 20 : 0));
+    t.textContent = q.name; gLabels.appendChild(t);
+  }
   if (px >= 32) {
     for (const i of V.near) {
       const x = sx(i.c[0]), y = sy(i.c[1]);
@@ -725,7 +824,35 @@ function mapTap(clientX, clientY) {
 }
 
 /* ---------- UI wiring ---------- */
-function setTab(t) {
+/* Back-button handling: every screen layered on top of the map (List tab, menu, layers panel, about)
+   gets one history entry. Back closes the top one; Back from the bare map leaves the app. */
+const nav = { stack: [] };
+function pushUi(name) { nav.stack.push(name); try { history.pushState({ slh: nav.stack.length }, ''); } catch (e) { /* ignore */ } }
+function closeUi(name) {
+  if (name === 'list') showTab('map');
+  else if (name === 'menu') $('menu').classList.add('hidden');
+  else if (name === 'layers') $('layersOv').classList.add('hidden');
+  else if (name === 'about') $('disclaimer').classList.add('hidden');
+}
+window.addEventListener('popstate', e => {
+  const d = (e.state && e.state.slh) || 0;
+  while (nav.stack.length > d) closeUi(nav.stack.pop());
+});
+function unwind(name) {                       // close `name` and everything above it
+  const idx = nav.stack.lastIndexOf(name);
+  if (idx < 0) return false;
+  const before = nav.stack.length;
+  history.go(-(before - idx));
+  setTimeout(() => { if (nav.stack.length === before) while (nav.stack.length > idx) closeUi(nav.stack.pop()); }, 450);
+  return true;
+}
+function openUi(name) {
+  if (nav.stack.includes(name)) return;
+  if (name === 'menu') $('menu').classList.remove('hidden');
+  else if (name === 'layers') $('layersOv').classList.remove('hidden');
+  pushUi(name);
+}
+function showTab(t) {
   state.tab = t;
   $('tab-map').classList.toggle('hidden', t !== 'map');
   $('tab-list').classList.toggle('hidden', t !== 'list');
@@ -733,20 +860,34 @@ function setTab(t) {
   $('tabListBtn').classList.toggle('on', t === 'list');
   if (t === 'map') { sizeMap(); applyView(); }
 }
+function goList() { if (state.tab !== 'list') { showTab('list'); pushUi('list'); } }
+function goMap() { if (!unwind('list')) showTab('map'); }
+function closeMenu() { if (!unwind('menu')) $('menu').classList.add('hidden'); }
 function showDisclaimer(first) {
   $('dOk').textContent = first ? 'I understand' : 'Close';
   $('disclaimer').classList.remove('hidden');
 }
 function wire() {
-  $('tabMapBtn').onclick = () => setTab('map');
-  $('tabListBtn').onclick = () => setTab('list');
-  $('menuBtn').onclick = () => $('menu').classList.toggle('hidden');
-  $('menu').onclick = e => { if (e.target === $('menu')) $('menu').classList.add('hidden'); };
-  $('mAbout').onclick = () => { $('menu').classList.add('hidden'); showDisclaimer(false); };
-  $('mPick').onclick = () => { $('menu').classList.add('hidden'); setTab('map'); state.pickMode = true; renderMap(); };
-  $('mGps').onclick = () => { $('menu').classList.add('hidden'); state.loc = null; startGPS(); refresh(); };
+  try { history.replaceState({ slh: 0 }, ''); } catch (e) { /* ignore */ }
+  $('tabMapBtn').onclick = goMap;
+  $('tabListBtn').onclick = goList;
+  $('menuBtn').onclick = () => { if (nav.stack.includes('menu')) closeMenu(); else openUi('menu'); };
+  $('menu').onclick = e => { if (e.target === $('menu')) closeMenu(); };
+  $('mAbout').onclick = () => {               // swap the menu entry for the about entry
+    $('menu').classList.add('hidden');
+    const k = nav.stack.lastIndexOf('menu');
+    if (k >= 0) { nav.stack[k] = 'about'; try { history.replaceState({ slh: nav.stack.length }, ''); } catch (e) { /* ignore */ } }
+    else pushUi('about');
+    showDisclaimer(false);
+  };
+  $('mPick').onclick = () => { state.pickMode = true; showTab('map'); renderMap(); if (!unwind('list')) unwind('menu'); };
+  $('mGps').onclick = () => { state.loc = null; startGPS(); refresh(); if (!unwind('list')) unwind('menu'); };
   $('pickCancel').onclick = () => { state.pickMode = false; renderMap(); };
-  $('dOk').onclick = () => { store('slhAccepted', '1'); $('disclaimer').classList.add('hidden'); };
+  $('dOk').onclick = () => { store('slhAccepted', '1'); if (!unwind('about')) $('disclaimer').classList.add('hidden'); };
+  $('layersBtn').onclick = () => openUi('layers');
+  $('layersOv').onclick = e => { if (e.target === $('layersOv')) unwind('layers'); };
+  $('optNames').onchange = e => { state.names = e.target.checked; store('slhNames', state.names ? '1' : '0'); refresh(); };
+  $('updGo').onclick = () => location.reload();
 
   let rafPending = false;
   $('radius').oninput = e => {
@@ -776,17 +917,34 @@ function wire() {
     } else fitView();
   };
   for (const r of document.querySelectorAll('input[name=bm]')) r.onchange = () => {
-    state.basemap = r.value; store('slhBase', r.value); $('menu').classList.add('hidden'); applyBasemap();
+    state.basemap = r.value; store('slhBase2', r.value); applyBasemap(); renderMenu();
   };
   $('lyNgs').onchange = e => {
-    state.ngs = e.target.checked; store('slhNgs', state.ngs ? '1' : '0'); $('menu').classList.add('hidden');
+    state.ngs = e.target.checked; store('slhNgs', state.ngs ? '1' : '0');
     state.selMark = null; if (state.ngs) loadNgs(); refresh();
   };
-  $('optCenter').onchange = e => { $('menu').classList.add('hidden'); setCenterMode(e.target.checked); };
+  $('lyCty').onchange = e => { state.cty = e.target.checked; store('slhCty', state.cty ? '1' : '0'); refresh(); };
+  $('optCenter').onchange = e => { setCenterMode(e.target.checked); closeMenu(); };
   $('miClose').onclick = () => { state.selected = null; renderMap(); };
-  $('miList').onclick = () => { state.filters.sec = state.selected; state.shown = PAGE; refresh(); setTab('list'); };
+  $('miList').onclick = () => { state.filters.sec = state.selected; state.shown = PAGE; refresh(); goList(); };
   new ResizeObserver(() => { sizeMap(); applyView(); }).observe($('mapWrap'));
+  window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); }, { passive: true });
+  document.addEventListener('focusin', () => setTimeout(() => window.scrollTo(0, 0), 50));
 }
+
+/* ---------- "new version available" notice ---------- */
+let lastVerCheck = 0;
+async function checkVersion() {
+  if (Date.now() - lastVerCheck < 120000) return;
+  lastVerCheck = Date.now();
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (j.version && j.version !== VERSION) $('updateBar').classList.remove('hidden');
+  } catch (e) { /* offline or missing: say nothing */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
 
 /* ---------- start ---------- */
 (async function init() {
@@ -801,6 +959,7 @@ function wire() {
     return;
   }
   state.ready = true;
+  checkVersion();
   applyBasemap();
   if (state.ngs) loadNgs();
   const q = new URLSearchParams(location.search);

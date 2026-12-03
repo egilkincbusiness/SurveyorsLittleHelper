@@ -3,10 +3,10 @@
   --mut:#5f6a62; --line:#d9d6cb; --card:#fff; --blue:#1d4ed8;
 }
 *{box-sizing:border-box}
-html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--ink);
   font:16px/1.35 system-ui,-apple-system,Roboto,"Segoe UI",sans-serif;
   -webkit-tap-highlight-color:transparent}
-body{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+body{position:fixed;inset:0;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 button{font:inherit;color:inherit;cursor:pointer}
 .hidden{display:none!important}
 
@@ -132,7 +132,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 .mrow small{display:block;font-size:13px;color:var(--mut);margin-top:2px}
 .mrow.dis{opacity:.55}
 .note{margin:0 12px 6px 46px;font-size:13px;color:#8a4b12}
-#attrib{position:absolute;left:6px;bottom:4px;font-size:10px;color:#fff;background:rgba(0,0,0,.45);padding:1px 5px;border-radius:4px;pointer-events:none}
+#attrib{position:absolute;left:68px;right:68px;bottom:4px;width:max-content;max-width:calc(100% - 136px);font-size:10px;color:#fff;background:rgba(0,0,0,.45);padding:1px 5px;border-radius:4px;pointer-events:none}
 #mapInfo{flex-wrap:wrap;right:12px;bottom:68px}
 #mapInfo>div{flex:1 1 55%}
 .mibtn{background:var(--g);color:#fff;text-decoration:none;border-radius:8px;padding:9px 12px;font-size:15px}
@@ -153,3 +153,41 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 #map.sat .secNum{fill:#fff;stroke:rgba(0,0,0,.7);stroke-width:3px;paint-order:stroke}
 #map.sat .xhd{stroke:rgba(0,0,0,.5)}
 #miExtra{font-size:13px;color:var(--mut);margin-top:2px}
+
+/* iteration 7: layers button, county tint/lines, towns, tiled map styles */
+#layersBtn{position:absolute;left:12px;bottom:12px;width:46px;height:46px;border-radius:50%;
+  border:0;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.3);color:var(--g);display:grid;place-items:center}
+#layersOv{position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.18)}
+#layersPanel{position:absolute;left:10px;bottom:66px;width:min(310px,calc(100% - 20px));max-height:calc(100% - 80px);overflow-y:auto;
+  background:#fff;border-radius:14px;box-shadow:0 4px 20px rgba(0,0,0,.35);padding:6px}
+#updateBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff3d6;
+  color:#5a3b05;padding:7px 12px;font-size:14px;border-bottom:1px solid #e8cf94}
+#updateBar button{background:var(--g);color:#fff;border:0;border-radius:8px;padding:7px 14px;font-weight:700}
+.city{fill:#efe6c8;stroke:#c9b982;stroke-width:1;vector-effect:non-scaling-stroke;fill-rule:evenodd;pointer-events:none}
+.townName{font-size:14px;font-weight:700;fill:#5b4a14;text-anchor:middle;dominant-baseline:central;pointer-events:none;
+  stroke:rgba(255,255,255,.9);stroke-width:3.5px;paint-order:stroke}
+.ctyCase{fill:none;stroke:#fff;stroke-width:5;vector-effect:non-scaling-stroke;pointer-events:none;opacity:.85}
+.ctyLine{fill:none;stroke:#34495e;stroke-width:2;stroke-dasharray:10 5;vector-effect:non-scaling-stroke;pointer-events:none}
+.ctyName{font-size:12px;font-weight:700;letter-spacing:1.2px;text-anchor:middle;dominant-baseline:central;fill:#34495e;
+  pointer-events:none;stroke:rgba(255,255,255,.92);stroke-width:4px;paint-order:stroke}
+.sec.oc{fill:#dfe5ec;stroke:#97a5b5}
+.sec.in.oc{fill:#cde3e8;stroke:#5b8a99}
+.sec.in.oc.c1{fill:#a7cfd9}.sec.in.oc.c2{fill:#7bb7c7}.sec.in.oc.c3{fill:#4f9db3}
+.sec.cur.oc{fill:#f7dcb8;stroke:var(--amber)}
+/* Map style (road tiles underneath) */
+#map.road{background:#e8e4da}
+#map.road .sec{stroke:rgba(20,50,35,.55)}
+#map.road .sec.in,#map.road .sec.in.c0{fill:rgba(255,255,255,.10);stroke:rgba(10,60,35,.9)}
+#map.road .sec.in.c1{fill:rgba(60,170,110,.30)}
+#map.road .sec.in.c2{fill:rgba(60,170,110,.42)}
+#map.road .sec.in.c3{fill:rgba(60,170,110,.55)}
+#map.road .sec.cur,#map.road .sec.cur.c1,#map.road .sec.cur.c2,#map.road .sec.cur.c3{fill:rgba(255,160,40,.28);stroke:#e07b00}
+#map.road .sec.oc{fill:rgba(70,100,150,.20);stroke:rgba(40,70,110,.6)}
+#map.road .sec.in.oc{fill:rgba(60,140,180,.34);stroke:rgba(30,90,130,.9)}
+#map.road .secNum{fill:#1d2421;stroke:rgba(255,255,255,.9);stroke-width:3px;paint-order:stroke}
+#map.road .xhd{stroke:rgba(255,255,255,.9)}
+#map.sat .sec.oc{fill:rgba(120,160,220,.22);stroke:rgba(190,215,255,.9)}
+#map.sat .sec.in.oc{fill:rgba(90,170,220,.38);stroke:#bfe3ff}
+#map.sat .ctyCase{stroke:#000;opacity:.5}
+#map.sat .ctyLine{stroke:#fff}
+#map.sat .ctyName{fill:#fff;stroke:rgba(0,0,0,.75)}
