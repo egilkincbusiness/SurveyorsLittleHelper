@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.7';
+const VERSION = 'SLH-v0.8';
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
 const FT = 3.28084;           // feet per meter
@@ -31,7 +31,7 @@ const state = {
   cty: store('slhCty') !== '0',          // county lines, labels and neighbor tint
   selMark: null,
 };
-const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], counties: [], marks: null };
+const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], counties: [], states: [], marks: null };
 let V = null;           // last computed view
 let watchId = null;
 
@@ -110,11 +110,12 @@ function distToPolys(x, y, pp) {
 /* ---------- data ---------- */
 async function loadData() {
   const get = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-  const [sec, sur, ros, twp, cty] = await Promise.all([
+  const [sec, sur, ros, twp, cty, sts] = await Promise.all([
     get('data/sections_all.json'), get('data/surveys_all.json'),
     get('data/surveyors.json').catch(() => ({})),
     get('data/townships.json').catch(() => null),
     get('data/counties.json').catch(() => null),
+    get('data/states.json').catch(() => null),      // optional: neighboring states, used for lines and name tags
   ]);
   D.roster = ros || {};
   for (const f of (twp && twp.features) || []) {
@@ -135,6 +136,10 @@ async function loadData() {
     }
     D.counties.push({ name: f.name, polys, bbox: [a, b, c, d] });
   }
+  for (const f of (sts && sts.features) || []) {
+    const polys = f.type === 'Polygon' ? [f.coords] : f.coords;
+    D.states.push({ name: f.name, polys });
+  }
   for (const s of sec.sections) {
     const polys = s.type === 'Polygon' ? [s.coords] : s.coords;
     let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
@@ -142,7 +147,7 @@ async function loadData() {
       if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1];
     }
     const o = { key: keyOf(s.twp, s.rge, s.dir, s.sec), twp: +s.twp, rge: +s.rge, dir: s.dir, sec: +s.sec, polys, bbox: [a, b, c, d] };
-    o.county = countyAt((a + c) / 2, (b + d) / 2);
+    o.county = countyAt((a + c) / 2, (b + d) / 2) || nearCounty((a + c) / 2, (b + d) / 2, 1);
     D.sections.push(o); D.byKey.set(o.key, o);
   }
   const missing = new Set();
@@ -160,6 +165,17 @@ async function loadData() {
   D.meta = { collected: sur.generatedAt, nSections: D.sections.length, nSurveys: D.surveys.length, unmapped: missing.size };
 }
 
+function nearCounty(lon, lat, maxMi) {           // sections just outside a simplified outline still belong to it
+  const k = Math.cos(lat * Math.PI / 180);
+  let best = null, bd = maxMi * MI / 111195;
+  for (const t of D.counties)
+    for (const poly of t.polys) for (const ring of poly)
+      for (let i = 0; i < ring.length - 1; i++) {
+        const d = segDist(lon * k, lat, ring[i][0] * k, ring[i][1], ring[i + 1][0] * k, ring[i + 1][1]);
+        if (d < bd) { bd = d; best = t.name; }
+      }
+  return best;
+}
 function countyAt(lon, lat) {
   for (const t of D.counties)
     if (lon >= t.bbox[0] && lon <= t.bbox[2] && lat >= t.bbox[1] && lat <= t.bbox[3] && inPolys(lon, lat, t.polys)) return t.name;
@@ -195,12 +211,32 @@ function compute() {
   const drawR = hasLoc ? Math.max(R, 0.75 * MI) + 1.5 * MI : Infinity;
   const latPad = drawR / 111000, lonPad = latPad / Math.cos(ref.lat * Math.PI / 180);
   const near = [];
+  const farBox = (s, pad1, pad2) => s.bbox[0] > ref.lon + pad2 || s.bbox[2] < ref.lon - pad2 || s.bbox[1] > ref.lat + pad1 || s.bbox[3] < ref.lat - pad1;
+  // Which loaded counties does the search circle touch? Every section of those counties is drawn.
+  const useCty = D.counties.length > 0;
+  let touched = null;
+  if (hasLoc && useCty) {
+    touched = new Set();
+    const reach = Math.max(R, 0.5 * MI);
+    for (const c of D.counties) {
+      const pp = c.polys.map(poly => poly.map(ring => ring.map(p => proj.fwd(p[0], p[1]))));
+      if (inPolys(0, 0, pp) || distToPolys(0, 0, pp) <= reach) touched.add(c.name);
+    }
+  }
+  const dPad = hasLoc ? (Math.max(R, 8 * MI) + 2000) / 111000 : 0, dPadLon = dPad / Math.cos(ref.lat * Math.PI / 180);
   for (const s of D.sections) {
-    if (isFinite(drawR) && (s.bbox[0] > ref.lon + lonPad || s.bbox[2] < ref.lon - lonPad ||
-        s.bbox[1] > ref.lat + latPad || s.bbox[3] < ref.lat - latPad)) continue;
+    if (useCty) {
+      if (!s.county) continue;                                   // outside the loaded counties: show nothing
+      if (touched && touched.size && !touched.has(s.county)) continue;
+      if (touched && !touched.size && farBox(s, latPad, lonPad)) continue;   // outside everything: just the nearest sections
+    } else if (isFinite(drawR) && farBox(s, latPad, lonPad)) continue;
     const pp = s.polys.map(poly => poly.map(ring => ring.map(p => proj.fwd(p[0], p[1]))));
     const info = { s, pp, inside: false, dist: Infinity, in: false };
-    if (hasLoc) { info.inside = inPolys(0, 0, pp); info.dist = info.inside ? 0 : distToPolys(0, 0, pp); }
+    if (hasLoc) {
+      info.inside = inPolys(0, 0, pp);
+      if (info.inside) info.dist = 0;
+      else if (!farBox(s, dPad, dPadLon)) info.dist = distToPolys(0, 0, pp);
+    }
     // center for labels (middle of the biggest piece)
     let best = null, ba = -1;
     for (const poly of pp) {
@@ -460,7 +496,7 @@ const gWorld = document.createElementNS(NS, 'g');
 const gLabels = document.createElementNS(NS, 'g');
 svg.append(gTiles, gWorld, gLabels);
 const view = { cx: 0, cy: 0, s: 0.05, W: 300, H: 300 };
-let mapRef = null, labelRaf = 0, markPts = [], townPts = [];
+let mapRef = null, labelRaf = 0, markPts = [], townPts = [], regions = [];
 
 function sizeMap() {
   const r = svg.getBoundingClientRect();
@@ -539,6 +575,7 @@ function applyBasemap() {
   const src = tileSrc();
   $('attrib').classList.toggle('hidden', !src);
   if (src) $('attrib').textContent = src.attrib;
+  gTiles.style.filter = state.basemap === 'sat' ? 'contrast(1.22) saturate(1.15)' : state.basemap === 'map' ? 'contrast(1.3) saturate(1.35)' : '';
   clearTiles();
   applyView();
   if (V) renderMap();
@@ -583,20 +620,26 @@ function renderMap() {
     }
     if (best) townPts.push({ name: c.name.replace(/^City of /, ''), x: best[0], y: best[1] });
   }
-  const order = V.near.slice().sort((a, b) => (a.inside - b.inside) || (a.in - b.in));
-  for (const i of order) {
-    const p = document.createElementNS(NS, 'path');
-    p.setAttribute('d', pathD(i.pp));
-    p.setAttribute('class', 'sec' + (i.inside ? ' cur' : i.in ? ' in' : '') + (i.in || i.inside ? ' c' + lvl(V.counts.get(i.s.key) || 0) : '') +
-      (state.selected === i.s.key ? ' sel' : '') +
-      (state.cty && V.own && i.s.county && i.s.county !== V.own ? ' oc' : ''));
-    gWorld.appendChild(p);
+  regions = [];
+  for (const c of D.counties) regions.push({ label: c.name.toUpperCase() + ' COUNTY', pp: projPolys(c.polys), kind: 'county' });
+  for (const st of D.states) regions.push({ label: st.name.toUpperCase(), pp: projPolys(st.polys), kind: 'state' });
+  const mk = (cls, d) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('class', cls); p.setAttribute('d', d); gWorld.appendChild(p); return p; };
+  const isOc = i => state.cty && V.own && i.s.county && i.s.county !== V.own;
+  const plain = [], plainOc = [], special = [];
+  for (const i of V.near) {
+    if (i.inside || i.in || state.selected === i.s.key) special.push(i);
+    else (isOc(i) ? plainOc : plain).push(pathD(i.pp));
   }
-  if (state.cty) for (const c of D.counties) {
-    const d = pathD(projPolys(c.polys));
-    for (const cls of ['ctyCase', 'ctyLine']) {
-      const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('class', cls); gWorld.appendChild(p);
-    }
+  if (state.basemap !== 'sections') mk('gridCase', V.near.map(i => pathD(i.pp)).join(''));   // white edge under the grid so it reads on any picture
+  if (plain.length) mk('sec', plain.join(''));
+  if (plainOc.length) mk('sec oc', plainOc.join(''));
+  special.sort((a, b) => (a.inside - b.inside) || (a.in - b.in));
+  for (const i of special)
+    mk('sec' + (i.inside ? ' cur' : i.in ? ' in' : '') + (i.in || i.inside ? ' c' + lvl(V.counts.get(i.s.key) || 0) : '') +
+      (state.selected === i.s.key ? ' sel' : '') + (isOc(i) ? ' oc' : ''), pathD(i.pp));
+  if (state.cty) for (const r of regions) {
+    const d = pathD(r.pp);
+    mk(r.kind === 'state' ? 'stCase' : 'ctyCase', d); mk(r.kind === 'state' ? 'stLine' : 'ctyLine', d);
   }
   if (V.hasLoc) {
     if (V.R > 0 && !state.center) {
@@ -615,36 +658,63 @@ function renderMap() {
   if (state.needFit) { state.needFit = false; fitView(); } else { sizeMap(); applyView(); }
   updateMapInfo();
 }
+/* County / state name tags: beside a border that separates two named regions, on each region's own side.
+   North-south borders: text runs along the border, tops of letters toward the border (Knox reads top to bottom,
+   Cedar bottom to top). East-west borders: normal upright text. Never diagonal. Very forgiving: if a tag does not fit
+   it moves farther from the line, and if it still does not fit it is skipped. */
+function regionTags() {
+  const out = [];
+  if (!regions.length || !mapRef) return out;
+  const { W, H, s, cx, cy } = view, M = 14;
+  const toN = (sx, sy) => [cx + (sx - W / 2) / s, -(cy + (sy - H / 2) / s)];
+  const inR = (r, sx, sy) => { const q = toN(sx, sy); return inPolys(q[0], q[1], r.pp); };
+  const other = (sx, sy, skip) => { for (const r of regions) if (r !== skip && inR(r, sx, sy)) return true; return false; };
+  for (const R of regions) {
+    let best = null, bd = 1e12;
+    const L = R.label.length * 9 + 12, half = L / 2;
+    for (const poly of R.pp) for (const ring of poly) for (let i = 0; i < ring.length - 1; i++) {
+      const ax = W / 2 + (ring[i][0] - cx) * s, ay = H / 2 + (-ring[i][1] - cy) * s;
+      const bx = W / 2 + (ring[i + 1][0] - cx) * s, by = H / 2 + (-ring[i + 1][1] - cy) * s;
+      if ((ax < M && bx < M) || (ax > W - M && bx > W - M) || (ay < M && by < M) || (ay > H - M && by > H - M)) continue;
+      const len = Math.hypot(bx - ax, by - ay); if (len < 1) continue;
+      const tx = (bx - ax) / len, ty = (by - ay) / len, vertical = Math.abs(ty) > Math.abs(tx);
+      const steps = Math.max(1, Math.min(40, Math.ceil(len / 40)));
+      for (let k = 0; k <= steps; k++) {
+        const px = ax + (bx - ax) * k / steps, py = ay + (by - ay) * k / steps;
+        if (px < M || px > W - M || py < M || py > H - M) continue;
+        let nx = -ty, ny = tx;
+        if (!inR(R, px + nx * 10, py + ny * 10)) { nx = -nx; ny = -ny; if (!inR(R, px + nx * 10, py + ny * 10)) continue; }
+        if (!other(px - nx * 28, py - ny * 28, R)) continue;              // other side must be a named region
+        const ux = vertical ? (nx < 0 ? -1 : 1) : 0, uy = vertical ? 0 : (ny < 0 ? -1 : 1);
+        const ex = vertical ? 0 : 1, ey = vertical ? 1 : 0;
+        for (const gap of [14, 24, 34, 44]) {
+          const tx0 = px + ux * gap, ty0 = py + uy * gap;
+          const x1 = tx0 - ex * half, y1 = ty0 - ey * half, x2 = tx0 + ex * half, y2 = ty0 + ey * half;
+          if (Math.min(x1, x2, tx0) < M || Math.max(x1, x2, tx0) > W - M || Math.min(y1, y2, ty0) < M || Math.max(y1, y2, ty0) > H - M) continue;
+          let fits = true;                                 // the whole text, including its edge nearest the line, must sit inside the region
+          for (let t = -1; t <= 1.01 && fits; t += 1 / 3) if (!inR(R, tx0 + ex * half * t - ux * 9, ty0 + ey * half * t - uy * 9)) fits = false;
+          if (!fits) continue;
+          const d = Math.hypot(tx0 - W / 2, ty0 - H / 2) + gap;
+          if (d < bd) { bd = d; best = { x: tx0, y: ty0, rot: vertical ? (ux < 0 ? 90 : -90) : 0, label: R.label }; }
+          break;
+        }
+      }
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+const inAttrib = (x, y, W, H) => !$('attrib').classList.contains('hidden') && y > H - 24 && x > 60 && x < W - 60;
 function drawLabels() {
   gLabels.textContent = '';
   if (!V) return;
   const { W, H, s, cx, cy } = view;
   const px = MI * s;                      // pixels per mile
   const sx = x => W / 2 + (x - cx) * s, sy = y => H / 2 + (y - cy) * s;
-  if (state.cty && D.counties.length && mapRef) {
-    for (const c of D.counties) {
-      let best = null, bd = 1e9;
-      const inside = x => {
-        const e = cx + (x - W / 2) / s, n = -(cy + (20 - H / 2) / s);
-        return inPolys(mapRef.lon0 + e / mapRef.kx, mapRef.lat0 + n / mapRef.ky, c.polys);
-      };
-      for (let k = 0; k < 40; k++) {
-        const x = 8 + (W - 16) * k / 39;
-        if (!inside(x) || !inside(x - 78) || !inside(x + 78)) continue;   // whole label stays inside its county
-        const dd = Math.abs(x - W / 2);
-        if (dd < bd) { bd = dd; best = x; }
-      }
-      if (best === null) for (let k = 0; k < 40; k++) {
-        const x = 8 + (W - 16) * k / 39;
-        if (!inside(x)) continue;
-        const dd = Math.abs(x - W / 2);
-        if (dd < bd) { bd = dd; best = x; }
-      }
-      if (best === null) continue;
-      const t = document.createElementNS(NS, 'text');
-      t.setAttribute('class', 'ctyName'); t.setAttribute('x', best); t.setAttribute('y', 20);
-      t.textContent = c.name.toUpperCase() + ' COUNTY'; gLabels.appendChild(t);
-    }
+  if (state.cty) for (const t of regionTags()) {
+    const e = document.createElementNS(NS, 'text');
+    e.setAttribute('class', 'ctyName'); e.setAttribute('transform', `translate(${t.x.toFixed(1)} ${t.y.toFixed(1)}) rotate(${t.rot})`);
+    e.textContent = t.label; gLabels.appendChild(e);
   }
   if (state.basemap === 'sections' && px >= 16) for (const q of townPts) {
     const x = sx(q.x), y = sy(q.y);
@@ -655,8 +725,9 @@ function drawLabels() {
   }
   if (px >= 32) {
     for (const i of V.near) {
-      const x = sx(i.c[0]), y = sy(i.c[1]);
-      if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+      let x = sx(i.c[0]); const y = sy(i.c[1]);
+      if (x < -20 || y < -20 || x > W + 20 || y > H + 20 || inAttrib(x, y, W, H)) continue;
+      if (state.center && Math.hypot(x - W / 2, y - H / 2) < 40) x += 42;      // move the count aside from the crosshair
       const n = V.counts.get(i.s.key) || 0;
       const t = document.createElementNS(NS, 'text');
       t.setAttribute('class', 'secNum'); t.setAttribute('x', x); t.setAttribute('y', y - (n && (i.in || i.inside) ? 13 : 0));
@@ -673,8 +744,9 @@ function drawLabels() {
     for (const i of V.near) {
       const n = V.counts.get(i.s.key) || 0;
       if (!n || !(i.in || i.inside)) continue;
-      const x = sx(i.c[0]), y = sy(i.c[1]);
-      if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+      let x = sx(i.c[0]); const y = sy(i.c[1]);
+      if (x < -20 || y < -20 || x > W + 20 || y > H + 20 || inAttrib(x, y, W, H)) continue;
+      if (state.center && Math.hypot(x - W / 2, y - H / 2) < 40) x += 42;
       const t = document.createElementNS(NS, 'text');
       t.setAttribute('class', 'secNum'); t.setAttribute('x', x); t.setAttribute('y', y); t.textContent = n;
       t.style.fontWeight = '700'; t.style.fill = '#143325'; gLabels.appendChild(t);
@@ -818,7 +890,12 @@ function mapTap(clientX, clientY) {
     if (best) { state.selMark = best.m.pid; state.selected = null; drawLabels(); updateMapInfo(); return; }
   }
   let hit = null;
-  for (const i of V.near) if (inPolys(x, y, i.pp)) { hit = i; break; }
+  const tl = mapRef.lon0 + x / mapRef.kx, tb = mapRef.lat0 + y / mapRef.ky;
+  for (const i of V.near) {
+    const b = i.s.bbox;
+    if (tl < b[0] || tl > b[2] || tb < b[1] || tb > b[3]) continue;
+    if (inPolys(x, y, i.pp)) { hit = i; break; }
+  }
   state.selected = hit ? hit.s.key : null; state.selMark = null;
   renderMap();
 }
