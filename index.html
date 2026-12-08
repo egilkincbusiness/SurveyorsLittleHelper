@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.9">
+<link rel="stylesheet" href="style.css?v=0.10">
 </head>
 <body>
 
@@ -65,9 +65,15 @@
 
   <section id="tab-list" class="tab hidden">
     <div id="filters">
-      <label class="f full"><span>Surveyor</span><select id="fLs"></select></label>
-      <label class="f"><span>From</span><input type="date" id="fFrom"></label>
-      <label class="f"><span>To</span><input type="date" id="fTo"></label>
+      <label class="f"><span>Surveyor</span><select id="fLs"></select></label>
+      <label class="f hidden"><span>Subdivision</span><select id="fSub"></select></label>
+      <div class="f full" id="yrBox"><span>Years</span>
+        <div id="yrRow">
+          <input type="number" id="fY0" inputmode="numeric" aria-label="From year">
+          <div id="yrSlider"><div id="yrTrack"></div><div id="yrFill"></div>
+            <input type="range" id="rY0" step="1" aria-label="From year"><input type="range" id="rY1" step="1" aria-label="To year"></div>
+          <input type="number" id="fY1" inputmode="numeric" aria-label="To year">
+        </div></div>
       <div id="chips"></div>
       <div id="listBar">
         <span id="summary"></span>
@@ -109,6 +115,7 @@
   <div class="panel" role="menu">
     <div class="mhead">Search settings</div>
     <label class="mrow"><input type="checkbox" id="optCenter"><span>Search from map center<small>Your search follows the crosshair while you move the map, instead of your GPS spot.</small></span></label>
+    <label class="mrow"><input type="checkbox" id="optTownSv"><span>Include town surveys<small>Surveys filed by town and subdivision have no section. Off: shown only for the town you are standing in. On: also shown for towns within your search distance.</small></span></label>
     <button id="mPick" role="menuitem">Choose a spot on the map</button>
     <button id="mGps" role="menuitem" class="hidden">Use my GPS again</button>
     <div class="mhead">Display</div>
@@ -127,6 +134,7 @@
       <li>It helps you find survey records. It is <b>not a survey</b> and cannot establish a boundary, a corner, or a legal description.</li>
       <li>Section outlines come from state mapping data and are approximate. Phone GPS can be off by many feet.</li>
       <li>The list may be incomplete or out of date, and a survey can be placed in the wrong section. Always check the official repository and the original records.</li>
+      <li>Surveys filed by town and subdivision carry no section, so they appear only through the town (see Settings), and a survey with neither may not appear at all.</li>
       <li>Monument (NGS) positions come from federal records and may be out of date. A mark may be disturbed or destroyed. Never rely on one without finding and checking it.</li>
       <li>Survey images belong to the state repository and open from the state's website.</li>
     </ul>
@@ -136,6 +144,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.9"></script>
+<script src="app.js?v=0.10"></script>
 </body>
 </html>

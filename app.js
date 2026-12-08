@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.9';
+const VERSION = 'SLH-v0.10';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -17,7 +17,7 @@ const state = {
   mode: 'gps',          // 'gps' | 'manual'
   radiusIdx: 0,         // 0 = current section only, then 1/4-mile steps
   tab: 'map',
-  filters: { ls: '', from: '', to: '', sec: null },
+  filters: { ls: '', sub: '', y0: null, y1: null, sec: null },
   sort: 'near',
   pickMode: false,
   shown: PAGE,
@@ -28,12 +28,13 @@ const state = {
   center: false,        // search from map center instead of GPS
   basemap: ['sections', 'map', 'sat'].includes(store('slhBase2')) ? store('slhBase2') : 'map',
   ngs: store('slhNgs') === '1',
+  townSv: store('slhTownSv') === '1',    // include surveys filed by town (no section)
   names: store('slhNames') === '1',      // show surveyor last names
   towns: store('slhTown') !== '0',        // town shading, outlines and names
   cty: store('slhCty') !== '0',          // county lines, labels and neighbor tint
   selMark: null,
 };
-const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null };
+const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null, townSv: new Map(), yMin: 1995, yMax: 2026 };
 let V = null;           // last computed view
 let watchId = null;
 
@@ -112,13 +113,14 @@ function distToPolys(x, y, pp) {
 /* ---------- data ---------- */
 async function loadData() {
   const get = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-  const [sec, sur, ros, twp, cty, sts, plc] = await Promise.all([
+  const [sec, sur, ros, twp, cty, sts, plc, cit] = await Promise.all([
     get('data/sections_all.json'), get('data/surveys_all.json'),
     get('data/surveyors.json').catch(() => ({})),
     get('data/townships.json').catch(() => null),
     get('data/counties.json').catch(() => null),
     get('data/states.json').catch(() => null),      // optional: neighboring states, used for lines and name tags
     get('data/places.json').catch(() => null),      // optional: incorporated places (towns)
+    get('data/cities.json').catch(() => null),      // optional: surveys filed by town and subdivision
   ]);
   D.roster = ros || {};
   for (const f of (twp && twp.features) || []) {
@@ -174,6 +176,17 @@ async function loadData() {
       D.bySec.get(k).push(sv);
     }
   }
+  const title = t => t.toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\bMc([a-z])/g, (m, c) => 'Mc' + c.toUpperCase());
+  for (const r of (cit && cit.surveys) || []) {
+    const a = r.id.split('-')[0];
+    const sv = { id: r.id, date: r.date, ls: r.ls, locations: [], keys: [], town: r.town, sub: title(r.sub || ''), block: r.block, lot: r.lot,
+      sheets: [{ page: '1', id: r.id, pdf: `https://sso.nebraska.gov/pdf/repos/${a}/${r.id}.pdf`, thumb: `https://sso.nebraska.gov/pdf/repos/${a}/t_${r.id}.jpg` }] };
+    if (!D.townSv.has(r.town)) D.townSv.set(r.town, []);
+    D.townSv.get(r.town).push(sv);
+    D.nTownSv = (D.nTownSv || 0) + 1;
+  }
+  const yrs = [...D.surveys, ...[...D.townSv.values()].flat()].map(v => +(v.date || '').slice(0, 4)).filter(y => y > 1900);
+  if (yrs.length) { D.yMin = Math.min(...yrs); D.yMax = Math.max(...yrs); }
   D.meta = { collected: sur.generatedAt, nSections: D.sections.length, nSurveys: D.surveys.length, unmapped: missing.size };
 }
 
@@ -214,8 +227,17 @@ async function loadNgs() {
 }
 
 /* ---------- compute what is near, what is in range, which surveys qualify ---------- */
-function passes(sv, f, skipLs) {
-  return (skipLs || !f.ls || sv.ls === f.ls) && (!f.from || sv.date >= f.from) && (!f.to || sv.date <= f.to);
+const y0Of = f => f.y0 == null ? D.yMin : f.y0, y1Of = f => f.y1 == null ? D.yMax : f.y1;
+const yearsOn = f => y0Of(f) > D.yMin || y1Of(f) < D.yMax;
+const anyFilter = f => f.ls || f.sub || f.sec || yearsOn(f);
+function passes(sv, f, skip) {            // skip: 'ls' or 'sub' leaves that one filter out (used to build its choices)
+  if (skip !== 'ls' && f.ls && sv.ls !== f.ls) return false;
+  if (skip !== 'sub' && f.sub && sv.sub !== f.sub) return false;
+  if (yearsOn(f)) {
+    const y = +(sv.date || '').slice(0, 4);
+    if (!y || y < y0Of(f) || y > y1Of(f)) return false;
+  }
+  return true;
 }
 function compute() {
   const ref = state.loc || CENTER;
@@ -263,6 +285,18 @@ function compute() {
     near.push(info);
   }
   const current = near.find(i => i.inside) || null;
+  // towns: surveys filed by town join the list for the town you stand in, and (if switched on in Settings) every town in range
+  const townIn = [];
+  if (hasLoc && D.townSv.size) {
+    const tPad = (Math.max(R, 0) + 2000) / 111000, tPadLon = tPad / Math.cos(ref.lat * Math.PI / 180);
+    for (const t of D.towns) {
+      if (!D.townSv.has(t.name) || farBox(t, tPad, tPadLon)) continue;
+      const pp = t.polys.map(poly => poly.map(ring => ring.map(p => proj.fwd(p[0], p[1]))));
+      const inside = inPolys(0, 0, pp);
+      const dist = inside ? 0 : distToPolys(0, 0, pp);
+      if (inside || (state.townSv && dist <= R)) townIn.push({ t, inside, dist });
+    }
+  }
   const infoByKey = new Map(near.map(i => [i.s.key, i]));
   const included = [];
   if (hasLoc) {
@@ -278,9 +312,13 @@ function compute() {
     const d = cand.get(sv);
     if (d === undefined || i.dist < d) cand.set(sv, i.dist);
   }
-  // surveyor choices (ignore the surveyor filter itself, respect dates)
-  const lsCount = new Map();
-  for (const sv of cand.keys()) if (passes(sv, f, true)) lsCount.set(sv.ls, (lsCount.get(sv.ls) || 0) + 1);
+  const tcand = new Map();
+  for (const ti of townIn) for (const sv of D.townSv.get(ti.t.name)) tcand.set(sv, ti);
+  // surveyor choices (ignore the surveyor filter itself, respect the other filters)
+  const lsCount = new Map(), subCount = new Map();
+  for (const sv of cand.keys()) if (passes(sv, f, 'ls')) lsCount.set(sv.ls, (lsCount.get(sv.ls) || 0) + 1);
+  for (const sv of tcand.keys()) if (!f.sec && passes(sv, f, 'ls')) lsCount.set(sv.ls, (lsCount.get(sv.ls) || 0) + 1);
+  for (const sv of tcand.keys()) if (sv.sub && passes(sv, f, 'sub')) subCount.set(sv.sub, (subCount.get(sv.sub) || 0) + 1);
 
   let results = [];
   const curKey = current ? current.s.key : null;
@@ -290,8 +328,9 @@ function compute() {
       results.push({ sv, dist: cand.has(sv) ? cand.get(sv) : (si ? si.dist : Infinity) });
   } else {
     for (const [sv, d] of cand) if (passes(sv, f)) results.push({ sv, dist: d });
+    for (const [sv, ti] of tcand) if (passes(sv, f)) results.push({ sv, dist: ti.dist, town: ti.t.name, hereTown: ti.inside });
   }
-  for (const r of results) r.here = !!curKey && r.sv.keys.includes(curKey);
+  for (const r of results) r.here = r.town ? r.hereTown : (!!curKey && r.sv.keys.includes(curKey));
   const byDate = (a, b) => (b.sv.date || '').localeCompare(a.sv.date || '') || (b.sv.id || '').localeCompare(a.sv.id || '');
   results.sort(state.sort === 'new' ? byDate : (a, b) => (a.dist - b.dist) || byDate(a, b));
 
@@ -299,7 +338,7 @@ function compute() {
   for (const i of near) counts.set(i.s.key, (D.bySec.get(i.s.key) || []).filter(sv => passes(sv, f)).length);
 
   const own = hasLoc ? (countyAt(ref.lon, ref.lat) || (current && current.s.county) || null) : null;
-  V = { ref, proj, R, near, current, included, results, lsCount, counts, infoByKey, hasLoc, own };
+  V = { ref, proj, R, near, current, included, results, lsCount, subCount, townIn, counts, infoByKey, hasLoc, own };
   return V;
 }
 
@@ -413,6 +452,12 @@ function renderHeader() {
     S.textContent += near && near.dist < 8 * MI ? ` · nearest ${secLabel(near.s)}, ${fmtDist(near.dist)}` : ' · Cedar and Knox counties only for now';
   }
 }
+function setYears(a, b) {                   // keep the two number boxes and the two slider handles in step
+  for (const [id, v] of [['fY0', a], ['fY1', b], ['rY0', a], ['rY1', b]]) $(id).value = v;
+  $('yrFill').style.left = ((a - D.yMin) / Math.max(1, D.yMax - D.yMin) * 100) + '%';
+  $('yrFill').style.right = ((D.yMax - b) / Math.max(1, D.yMax - D.yMin) * 100) + '%';
+  $('rY0').style.zIndex = a === b && a > (D.yMin + D.yMax) / 2 ? 3 : 2; $('rY1').style.zIndex = 2.5;
+}
 function renderFilters() {
   const sel = $('fLs'), cur = state.filters.ls;
   const entries = [...V.lsCount.entries()];
@@ -424,18 +469,34 @@ function renderFilters() {
       entries.map(([ls, n]) => `<option value="${esc(ls)}"${ls === cur ? ' selected' : ''}>${esc(lsLabel(ls))} (${n})</option>`).join('');
     sel.dataset.sig = sig;
   }
-  $('fFrom').value = state.filters.from; $('fTo').value = state.filters.to;
+  const ss = $('fSub'), subs = [...V.subCount.entries()], curSub = state.filters.sub;
+  if (curSub && !V.subCount.has(curSub)) subs.push([curSub, 0]);
+  subs.sort((a, b) => a[0].localeCompare(b[0]));
+  const showSub = subs.length > 0;
+  ss.parentNode.classList.toggle('hidden', !showSub);
+  $('fLs').parentNode.classList.toggle('full', !showSub);
+  const sig2 = JSON.stringify(subs) + curSub;
+  if (showSub && ss.dataset.sig !== sig2) {
+    ss.innerHTML = `<option value="">All (${[...V.subCount.values()].reduce((a, b) => a + b, 0)})</option>` +
+      subs.map(([n, c]) => `<option value="${esc(n)}"${n === curSub ? ' selected' : ''}>${esc(n)} (${c})</option>`).join('');
+    ss.dataset.sig = sig2;
+  }
+  setYears(y0Of(state.filters), y1Of(state.filters));
   const chips = [];
   if (state.filters.sec) {
     const s = D.byKey.get(state.filters.sec);
     chips.push(`<button class="chip" data-chip="sec">Section ${s.sec}, ${trLabel(s.twp, s.rge, s.dir)} ✕</button>`);
   }
   $('chips').innerHTML = chips.join('');
-  const any = state.filters.ls || state.filters.from || state.filters.to || state.filters.sec;
+  const any = anyFilter(state.filters);
   $('clearBtn').classList.toggle('hidden', !any);
   $('sortBtn').textContent = 'Sort: ' + (state.sort === 'near' ? 'Nearest' : 'Newest');
 }
 function sectionsText(sv) {
+  if (sv.town) {
+    const lots = String(sv.lot || '');
+    return [sv.town, sv.sub, sv.block ? 'Blk ' + sv.block : '', lots ? (/[,-]/.test(lots) ? 'Lots ' : 'Lot ') + lots : ''].filter(Boolean).join(' · ');
+  }
   const parts = sv.locations.map(l => {
     const list = l.sections;
     const shown = list.slice(0, 6).join(', ') + (list.length > 6 ? ` +${list.length - 6}` : '');
@@ -448,7 +509,7 @@ function cardInner(r) {
   const th = sv.sheets[0].thumb
     ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(sv.sheets[0].thumb)}" onerror="this.style.visibility='hidden'">`
     : '<div class="thumb"></div>';
-  const where = r.here ? '<span class="badge">Your section</span>'
+  const where = r.here ? `<span class="badge">${r.town ? 'Your town' : 'Your section'}</span>`
     : (isFinite(r.dist) ? `<span>${fmtDist(r.dist)} away</span>` : '');
   return `${th}<div class="cbody">
     <div class="crow"><span class="cdate">${fmtDate(sv.date)}</span><span class="cls">LS ${esc(lsLabel(sv.ls))}</span></div>
@@ -466,11 +527,11 @@ function renderList() {
   }
   const inHere = V.results.filter(r => r.here).length;
   $('summary').textContent = `${total} survey${total === 1 ? '' : 's'} · ${radiusText(state.radiusIdx).toLowerCase()}` +
-    (state.radiusIdx > 0 && inHere ? ` · ${inHere} in your section` : '');
+    (state.radiusIdx > 0 && inHere ? ` · ${inHere} in your ${V.results.some(r => r.here && r.town) && !V.results.some(r => r.here && !r.town) ? 'town' : 'section'}` : '');
   if (!total) {
     let why = 'No surveys match.';
     if (state.radiusIdx === 0 && !V.current) why = 'You are not inside a mapped section. Slide the distance up to look around you.';
-    else if (state.filters.ls || state.filters.from || state.filters.to || state.filters.sec) why = 'No surveys match these filters. Try clearing them or sliding the distance up.';
+    else if (anyFilter(state.filters)) why = 'No surveys match these filters. Try clearing them or sliding the distance up.';
     else if (state.radiusIdx === 0) why = 'No surveys on file for this section. Slide the distance up to look at nearby sections.';
     ul.innerHTML = `<li class="empty">${why}</li>`; $('moreBtn').classList.add('hidden'); return;
   }
@@ -494,13 +555,14 @@ function renderMenu() {
   $('lyCty').checked = state.cty;
   $('lyTown').checked = state.towns;
   $('optNames').checked = state.names;
+  $('optTownSv').checked = state.townSv;
   $('mapNote').classList.toggle('hidden', !(state.basemap === 'map' && !CFG.cartoKey));
   for (const r of document.querySelectorAll('input[name=bm]')) r.checked = r.value === state.basemap;
   const nn = $('ngsNote');
   nn.classList.toggle('hidden', !(state.ngs && D.marks !== null && !D.ngsFile));
   nn.textContent = 'The monument file is not installed yet (data/ngs.json).';
   const m = D.meta;
-  $('dataInfo').innerHTML = `${VERSION}. Survey list collected ${esc((m.collected || '').slice(0, 10))}: ${m.nSurveys.toLocaleString()} surveys, ${m.nSections.toLocaleString()} section outlines.` +
+  $('dataInfo').innerHTML = `${VERSION}. Survey list collected ${esc((m.collected || '').slice(0, 10))}: ${m.nSurveys.toLocaleString()} surveys by section, ${(D.nTownSv || 0).toLocaleString()} by town, ${m.nSections.toLocaleString()} section outlines.` +
     (m.unmapped ? ` ${m.unmapped} section${m.unmapped > 1 ? 's' : ''} named in surveys could not be placed on the map.` : '');
 }
 
@@ -725,15 +787,6 @@ function drawLabels() {
   const { W, H, s, cx, cy } = view;
   const px = MI * s;                      // pixels per mile
   const sx = x => W / 2 + (x - cx) * s, sy = y => H / 2 + (y - cy) * s;
-  if (state.cty) for (const t of regionTags()) {
-    const g = document.createElementNS(NS, 'g');
-    g.setAttribute('transform', `translate(${t.x.toFixed(1)} ${t.y.toFixed(1)}) rotate(${t.rot})`);
-    const bg = document.createElementNS(NS, 'rect');
-    bg.setAttribute('class', 'tagBg'); bg.setAttribute('x', -t.w / 2); bg.setAttribute('y', -10); bg.setAttribute('width', t.w); bg.setAttribute('height', 20); bg.setAttribute('rx', 10);
-    const e = document.createElementNS(NS, 'text');
-    e.setAttribute('class', 'ctyName'); e.textContent = t.label;
-    g.append(bg, e); gLabels.appendChild(g);
-  }
   if (px >= 32) {
     for (const i of V.near) {
       let x = sx(i.c[0]); const y = sy(i.c[1]);
@@ -762,6 +815,16 @@ function drawLabels() {
       t.setAttribute('class', 'secNum'); t.setAttribute('x', x); t.setAttribute('y', y); t.textContent = n;
       t.style.fontWeight = '700'; t.style.fill = '#143325'; gLabels.appendChild(t);
     }
+  }
+  // county and state name tags: over the survey-count circles, under town names
+  if (state.cty) for (const t of regionTags()) {
+    const g = document.createElementNS(NS, 'g');
+    g.setAttribute('transform', `translate(${t.x.toFixed(1)} ${t.y.toFixed(1)}) rotate(${t.rot})`);
+    const bg = document.createElementNS(NS, 'rect');
+    bg.setAttribute('class', 'tagBg'); bg.setAttribute('x', -t.w / 2); bg.setAttribute('y', -10); bg.setAttribute('width', t.w); bg.setAttribute('height', 20); bg.setAttribute('rx', 10);
+    const e = document.createElementNS(NS, 'text');
+    e.setAttribute('class', 'ctyName'); e.textContent = t.label;
+    g.append(bg, e); gLabels.appendChild(g);
   }
   if (state.ngs && px >= 12) {
     let n = 0;
@@ -1010,9 +1073,21 @@ function wire() {
   $('pinBtn').classList.add('on');
 
   $('fLs').onchange = e => { state.filters.ls = e.target.value; state.shown = PAGE; refresh(); };
-  $('fFrom').onchange = e => { state.filters.from = e.target.value; state.shown = PAGE; refresh(); };
-  $('fTo').onchange = e => { state.filters.to = e.target.value; state.shown = PAGE; refresh(); };
-  $('clearBtn').onclick = () => { state.filters = { ls: '', from: '', to: '', sec: null }; state.shown = PAGE; refresh(); };
+  $('fSub').onchange = e => { state.filters.sub = e.target.value; state.shown = PAGE; refresh(); };
+  const setRange = (a, b, live) => {             // a, b: years; handle order is kept (start never after end)
+    a = Math.max(D.yMin, Math.min(D.yMax, Math.round(a) || D.yMin)); b = Math.max(D.yMin, Math.min(D.yMax, Math.round(b) || D.yMax));
+    if (a > b) [a, b] = [b, a];
+    state.filters.y0 = a <= D.yMin ? null : a; state.filters.y1 = b >= D.yMax ? null : b;
+    setYears(a, b);
+    if (!live) { state.shown = PAGE; refresh(); }
+  };
+  for (const id of ['rY0', 'rY1']) {
+    $(id).oninput = () => setRange(+$('rY0').value, +$('rY1').value, true);
+    $(id).onchange = () => setRange(+$('rY0').value, +$('rY1').value, false);
+  }
+  for (const id of ['fY0', 'fY1']) $(id).onchange = () => setRange(+$('fY0').value, +$('fY1').value, false);
+  $('optTownSv').onchange = e => { state.townSv = e.target.checked; store('slhTownSv', state.townSv ? '1' : '0'); state.shown = PAGE; refresh(); };
+  $('clearBtn').onclick = () => { state.filters = { ls: '', sub: '', y0: null, y1: null, sec: null }; state.shown = PAGE; refresh(); };
   $('sortBtn').onclick = () => { state.sort = state.sort === 'near' ? 'new' : 'near'; refresh(); };
   $('chips').onclick = e => { if (e.target.dataset.chip === 'sec') { state.filters.sec = null; refresh(); } };
   $('moreBtn').onclick = () => { state.shown += PAGE; renderList(); };
@@ -1069,6 +1144,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
     $('subLabel').textContent = 'Check your connection and reload. ' + err.message;
     return;
   }
+  for (const id of ['rY0', 'rY1', 'fY0', 'fY1']) { $(id).min = D.yMin; $(id).max = D.yMax; }
   state.ready = true;
   checkVersion();
   applyBasemap();

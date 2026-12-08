@@ -209,3 +209,23 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 #map.sat .ctyName{fill:#fff;stroke:rgba(0,0,0,.75)}
 
 #map.sat .townName{fill:#fff;stroke:rgba(0,0,0,.85)}
+
+/* v0.10: compact filters, year slider */
+#filters{gap:6px 8px;padding:6px 12px}
+.f.full:not(#yrBox){grid-column:1/-1}
+#yrBox{grid-column:1/-1;flex-direction:row;align-items:center;gap:8px}
+#yrBox>span{flex:none}
+#yrRow{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
+#yrRow input[type=number]{width:62px;flex:none;padding:6px 4px;text-align:center;-moz-appearance:textfield}
+#yrRow input[type=number]::-webkit-outer-spin-button,#yrRow input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+#yrSlider{position:relative;flex:1;height:36px;min-width:0}
+#yrTrack,#yrFill{position:absolute;top:16px;height:4px;border-radius:2px}
+#yrTrack{left:0;right:0;background:#d5ddd8}
+#yrFill{background:var(--g2)}
+#yrSlider input[type=range]{position:absolute;left:0;top:0;width:100%;height:36px;margin:0;padding:0;border:0;background:none;
+  -webkit-appearance:none;appearance:none;pointer-events:none}
+#yrSlider input[type=range]::-webkit-slider-runnable-track{background:transparent;height:36px}
+#yrSlider input[type=range]::-moz-range-track{background:transparent}
+#yrSlider input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:26px;height:26px;margin-top:5px;
+  border-radius:50%;background:#fff;border:2px solid var(--g2);box-shadow:0 1px 3px rgba(0,0,0,.3)}
+#yrSlider input[type=range]::-moz-range-thumb{pointer-events:auto;width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid var(--g2)}
