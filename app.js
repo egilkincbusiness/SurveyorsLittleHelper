@@ -2,7 +2,8 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.8';
+const VERSION = 'SLH-v0.9';
+const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
 const FT = 3.28084;           // feet per meter
@@ -28,10 +29,11 @@ const state = {
   basemap: ['sections', 'map', 'sat'].includes(store('slhBase2')) ? store('slhBase2') : 'map',
   ngs: store('slhNgs') === '1',
   names: store('slhNames') === '1',      // show surveyor last names
+  towns: store('slhTown') !== '0',        // town shading, outlines and names
   cty: store('slhCty') !== '0',          // county lines, labels and neighbor tint
   selMark: null,
 };
-const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], counties: [], states: [], marks: null };
+const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null };
 let V = null;           // last computed view
 let watchId = null;
 
@@ -110,12 +112,13 @@ function distToPolys(x, y, pp) {
 /* ---------- data ---------- */
 async function loadData() {
   const get = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-  const [sec, sur, ros, twp, cty, sts] = await Promise.all([
+  const [sec, sur, ros, twp, cty, sts, plc] = await Promise.all([
     get('data/sections_all.json'), get('data/surveys_all.json'),
     get('data/surveyors.json').catch(() => ({})),
     get('data/townships.json').catch(() => null),
     get('data/counties.json').catch(() => null),
     get('data/states.json').catch(() => null),      // optional: neighboring states, used for lines and name tags
+    get('data/places.json').catch(() => null),      // optional: incorporated places (towns)
   ]);
   D.roster = ros || {};
   for (const f of (twp && twp.features) || []) {
@@ -136,6 +139,15 @@ async function loadData() {
     }
     D.counties.push({ name: f.name, polys, bbox: [a, b, c, d] });
   }
+  for (const f of (plc && plc.features) || []) {
+    const polys = f.type === 'Polygon' ? [f.coords] : f.coords;
+    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+    for (const poly of polys) for (const p of poly[0]) {
+      if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1];
+    }
+    D.towns.push({ name: f.name, polys, bbox: [a, b, c, d], pop: f.pop || 0 });
+  }
+  if (!D.towns.length) for (const c of D.cities) D.towns.push({ name: c.name.replace(/^City of /, ''), polys: c.polys, bbox: c.bbox, pop: 0 });
   for (const f of (sts && sts.features) || []) {
     const polys = f.type === 'Polygon' ? [f.coords] : f.coords;
     D.states.push({ name: f.name, polys });
@@ -181,9 +193,11 @@ function countyAt(lon, lat) {
     if (lon >= t.bbox[0] && lon <= t.bbox[2] && lat >= t.bbox[1] && lat <= t.bbox[3] && inPolys(lon, lat, t.polys)) return t.name;
   return null;
 }
-function townshipAt(lon, lat) {
-  for (const t of D.townships)
+function townshipAt(lon, lat) {              // a town if inside one, otherwise the civil township or precinct
+  for (const t of D.towns)
     if (lon >= t.bbox[0] && lon <= t.bbox[2] && lat >= t.bbox[1] && lat <= t.bbox[3] && inPolys(lon, lat, t.polys)) return t.name;
+  for (const t of D.townships)
+    if (lon >= t.bbox[0] && lon <= t.bbox[2] && lat >= t.bbox[1] && lat <= t.bbox[3] && inPolys(lon, lat, t.polys)) return t.name.replace(/^City of /, '');
   return null;
 }
 async function loadNgs() {
@@ -478,6 +492,7 @@ function renderMenu() {
   $('optCenter').checked = state.center;
   $('lyNgs').checked = state.ngs;
   $('lyCty').checked = state.cty;
+  $('lyTown').checked = state.towns;
   $('optNames').checked = state.names;
   $('mapNote').classList.toggle('hidden', !(state.basemap === 'map' && !CFG.cartoKey));
   for (const r of document.querySelectorAll('input[name=bm]')) r.checked = r.value === state.basemap;
@@ -608,18 +623,15 @@ function renderMap() {
   const proj = mapRef;
   const projPolys = polys => polys.map(poly => poly.map(ring => ring.map(p => proj.fwd(p[0], p[1]))));
   townPts = [];
-  if (state.basemap === 'sections') for (const c of D.cities) {
-    const pp = projPolys(c.polys);
-    const p = document.createElementNS(NS, 'path');
-    p.setAttribute('d', pathD(pp)); p.setAttribute('class', 'city'); gWorld.appendChild(p);
-    let best = null, ba = -1;
-    for (const poly of pp) {
-      let a = 1e12, b = 1e12, cc = -1e12, d = -1e12;
-      for (const q of poly[0]) { if (q[0] < a) a = q[0]; if (q[0] > cc) cc = q[0]; if (q[1] < b) b = q[1]; if (q[1] > d) d = q[1]; }
-      if ((cc - a) * (d - b) > ba) { ba = (cc - a) * (d - b); best = [(a + cc) / 2, -(b + d) / 2]; }
-    }
-    if (best) townPts.push({ name: c.name.replace(/^City of /, ''), x: best[0], y: best[1] });
+  const townD = [];
+  if (state.towns) for (const t of D.towns) {
+    const pp = projPolys(t.polys);
+    townD.push(pathD(pp));
+    let a = 1e12, b = 1e12, c = -1e12, d = -1e12;
+    for (const poly of pp) for (const q of poly[0]) { if (q[0] < a) a = q[0]; if (q[0] > c) c = q[0]; if (q[1] < b) b = q[1]; if (q[1] > d) d = q[1]; }
+    townPts.push({ name: t.name, x0: a, x1: c, y0: -d, y1: -b, rank: t.pop || (c - a) * (d - b) });   // screen-style y (south positive)
   }
+  townPts.sort((p, q) => q.rank - p.rank);
   regions = [];
   for (const c of D.counties) regions.push({ label: c.name.toUpperCase() + ' COUNTY', pp: projPolys(c.polys), kind: 'county' });
   for (const st of D.states) regions.push({ label: st.name.toUpperCase(), pp: projPolys(st.polys), kind: 'state' });
@@ -630,6 +642,7 @@ function renderMap() {
     if (i.inside || i.in || state.selected === i.s.key) special.push(i);
     else (isOc(i) ? plainOc : plain).push(pathD(i.pp));
   }
+  if (townD.length) mk('town', townD.join(''));
   if (state.basemap !== 'sections') mk('gridCase', V.near.map(i => pathD(i.pp)).join(''));   // white edge under the grid so it reads on any picture
   if (plain.length) mk('sec', plain.join(''));
   if (plainOc.length) mk('sec oc', plainOc.join(''));
@@ -637,6 +650,7 @@ function renderMap() {
   for (const i of special)
     mk('sec' + (i.inside ? ' cur' : i.in ? ' in' : '') + (i.in || i.inside ? ' c' + lvl(V.counts.get(i.s.key) || 0) : '') +
       (state.selected === i.s.key ? ' sel' : '') + (isOc(i) ? ' oc' : ''), pathD(i.pp));
+  if (townD.length) { const d = townD.join(''); mk('townCase', d); mk('townLine', d); }
   if (state.cty) for (const r of regions) {
     const d = pathD(r.pp);
     mk(r.kind === 'state' ? 'stCase' : 'ctyCase', d); mk(r.kind === 'state' ? 'stLine' : 'ctyLine', d);
@@ -695,7 +709,7 @@ function regionTags() {
           for (let t = -1; t <= 1.01 && fits; t += 1 / 3) if (!inR(R, tx0 + ex * half * t - ux * 9, ty0 + ey * half * t - uy * 9)) fits = false;
           if (!fits) continue;
           const d = Math.hypot(tx0 - W / 2, ty0 - H / 2) + gap;
-          if (d < bd) { bd = d; best = { x: tx0, y: ty0, rot: vertical ? (ux < 0 ? 90 : -90) : 0, label: R.label }; }
+          if (d < bd) { bd = d; best = { x: tx0, y: ty0, rot: vertical ? (ux < 0 ? 90 : -90) : 0, label: R.label, w: L }; }
           break;
         }
       }
@@ -712,16 +726,13 @@ function drawLabels() {
   const px = MI * s;                      // pixels per mile
   const sx = x => W / 2 + (x - cx) * s, sy = y => H / 2 + (y - cy) * s;
   if (state.cty) for (const t of regionTags()) {
+    const g = document.createElementNS(NS, 'g');
+    g.setAttribute('transform', `translate(${t.x.toFixed(1)} ${t.y.toFixed(1)}) rotate(${t.rot})`);
+    const bg = document.createElementNS(NS, 'rect');
+    bg.setAttribute('class', 'tagBg'); bg.setAttribute('x', -t.w / 2); bg.setAttribute('y', -10); bg.setAttribute('width', t.w); bg.setAttribute('height', 20); bg.setAttribute('rx', 10);
     const e = document.createElementNS(NS, 'text');
-    e.setAttribute('class', 'ctyName'); e.setAttribute('transform', `translate(${t.x.toFixed(1)} ${t.y.toFixed(1)}) rotate(${t.rot})`);
-    e.textContent = t.label; gLabels.appendChild(e);
-  }
-  if (state.basemap === 'sections' && px >= 16) for (const q of townPts) {
-    const x = sx(q.x), y = sy(q.y);
-    if (x < -60 || y < -20 || x > W + 60 || y > H + 20) continue;
-    const t = document.createElementNS(NS, 'text');
-    t.setAttribute('class', 'townName'); t.setAttribute('x', x); t.setAttribute('y', y - (px >= 32 ? 20 : 0));
-    t.textContent = q.name; gLabels.appendChild(t);
+    e.setAttribute('class', 'ctyName'); e.textContent = t.label;
+    g.append(bg, e); gLabels.appendChild(g);
   }
   if (px >= 32) {
     for (const i of V.near) {
@@ -764,6 +775,23 @@ function drawLabels() {
       gLabels.appendChild(t);
     }
   }
+  if (state.towns) {                      // town names: biggest first, never overlapping, about 12 at most
+    const placed = [];
+    for (const q of townPts) {
+      if (placed.length >= 12) break;
+      const bx0 = sx(q.x0), bx1 = sx(q.x1), by0 = sy(q.y0), by1 = sy(q.y1);
+      if (bx1 < 0 || bx0 > W || by1 < 0 || by0 > H) continue;
+      const w = q.name.length * 8 + 12, h = 20;
+      let x = (Math.max(bx0, 0) + Math.min(bx1, W)) / 2, y;
+      if (by1 - by0 < 26 || bx1 - bx0 < w * 0.8) { y = by0 - 12; if (y < 14) y = by1 + 12; }   // small on screen: name sits beside the town
+      else y = (Math.max(by0, 0) + Math.min(by1, H)) / 2;                                      // large: name sits on the part you can see
+      x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); y = Math.max(14, Math.min(H - 14, y));
+      if (placed.some(r => Math.abs(r.x - x) < (r.w + w) / 2 && Math.abs(r.y - y) < (r.h + h) / 2)) continue;
+      placed.push({ x, y, w, h });
+      const t = document.createElementNS(NS, 'text');
+      t.setAttribute('class', 'townName'); t.setAttribute('x', x); t.setAttribute('y', y); t.textContent = q.name; gLabels.appendChild(t);
+    }
+  }
   if (V.hasLoc && state.center) {
     if (V.R > 0) {
       const c = document.createElementNS(NS, 'circle');
@@ -801,11 +829,16 @@ function updateMapInfo() {
     const bits = [];
     const tp = (m.monumentType || '').replace(/^[A-Z0-9]+\s*=\s*/, '');
     if (tp) bits.push(tp.charAt(0) + tp.slice(1).toLowerCase());
+    const yr = /^\d{4}/.test(m.lastRecovered || '') ? m.lastRecovered.slice(0, 4) : '';     // "UNK" and the like are left out
     if (m.condition) {
       const c = m.condition.charAt(0) + m.condition.slice(1).toLowerCase();
-      const when = m.lastRecovered ? (/^\d{8}$/.test(m.lastRecovered) ? m.lastRecovered.slice(0, 4) : m.lastRecovered) : '';
-      bits.push(when ? `Last recovery ${when}: ${c.toLowerCase()}${m.recoveredBy ? ' (' + m.recoveredBy + ')' : ''}` : 'Condition: ' + c.toLowerCase());
-    } else if (m.lastRecovered && /^\d{4}/.test(m.lastRecovered)) bits.push('Last recovered ' + m.lastRecovered.slice(0, 4));
+      bits.push(yr ? `Last recovery ${yr}: ${c.toLowerCase()}${m.recoveredBy ? ' (' + m.recoveredBy + ')' : ''}` : 'Condition: ' + c.toLowerCase());
+    } else if (yr) bits.push('Last recovered ' + yr);
+    const el = parseFloat(m.orthoHt);
+    if (isFinite(el)) {                                                                      // published in meters; shown in feet
+      const rough = !/\.\d/.test(String(m.orthoHt));                                          // whole meters only: lower precision
+      bits.push(`Elevation ${rough ? 'about ' : ''}${Math.round(el * 3.28084).toLocaleString()} ft (${m.vertDatum || 'NAVD 88'}, published)`);
+    }
     $('miExtra').textContent = bits.join(' · ');
     $('miExtra').classList.toggle('hidden', !bits.length);
     $('miSheet').href = `https://www.ngs.noaa.gov/cgi-bin/ds_mark.prl?PidBox=${encodeURIComponent(m.pid)}`;
@@ -844,7 +877,7 @@ svg.addEventListener('pointermove', e => {
     const na = a === p ? { x: e.clientX, y: e.clientY } : a, nb = b === p ? { x: e.clientX, y: e.clientY } : b;
     const d1 = Math.hypot(na.x - nb.x, na.y - nb.y);
     const m1 = { x: (na.x + nb.x) / 2 - r.left, y: (na.y + nb.y) / 2 - r.top };
-    const ns = Math.max(0.004, Math.min(1.5, view.s * (d0 ? d1 / d0 : 1)));
+    const ns = Math.max(ZOOM.min, Math.min(ZOOM.max, view.s * (d0 ? d1 / d0 : 1)));
     const wx = view.cx + (m0.x - view.W / 2) / view.s, wy = view.cy + (m0.y - view.H / 2) / view.s;
     view.s = ns; view.cx = wx - (m1.x - view.W / 2) / ns; view.cy = wy - (m1.y - view.H / 2) / ns;
     gest.moved += 20; void other;
@@ -864,7 +897,7 @@ svg.addEventListener('pointercancel', endPointer);
 svg.addEventListener('wheel', e => {
   e.preventDefault();
   const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-  const ns = Math.max(0.004, Math.min(1.5, view.s * Math.exp(-e.deltaY * 0.0015)));
+  const ns = Math.max(ZOOM.min, Math.min(ZOOM.max, view.s * Math.exp(-e.deltaY * 0.0015)));
   const wx = view.cx + (mx - view.W / 2) / view.s, wy = view.cy + (my - view.H / 2) / view.s;
   view.s = ns; view.cx = wx - (mx - view.W / 2) / ns; view.cy = wy - (my - view.H / 2) / ns;
   applyView();
@@ -1000,6 +1033,7 @@ function wire() {
     state.ngs = e.target.checked; store('slhNgs', state.ngs ? '1' : '0');
     state.selMark = null; if (state.ngs) loadNgs(); refresh();
   };
+  $('lyTown').onchange = e => { state.towns = e.target.checked; store('slhTown', state.towns ? '1' : '0'); refresh(); };
   $('lyCty').onchange = e => { state.cty = e.target.checked; store('slhCty', state.cty ? '1' : '0'); refresh(); };
   $('optCenter').onchange = e => { setCenterMode(e.target.checked); closeMenu(); };
   $('miClose').onclick = () => { state.selected = null; renderMap(); };

@@ -163,8 +163,16 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 #updateBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff3d6;
   color:#5a3b05;padding:7px 12px;font-size:14px;border-bottom:1px solid #e8cf94}
 #updateBar button{background:var(--g);color:#fff;border:0;border-radius:8px;padding:7px 14px;font-weight:700}
-.city{fill:#efe6c8;stroke:#c9b982;stroke-width:1;vector-effect:non-scaling-stroke;fill-rule:evenodd;pointer-events:none}
-.townName{font-size:14px;font-weight:700;fill:#5b4a14;text-anchor:middle;dominant-baseline:central;pointer-events:none;
+.town{fill:#efe6c8;stroke:none;fill-rule:evenodd;pointer-events:none}
+#map.road .town{fill:rgba(225,175,90,.32)}
+#map.sat .town{fill:rgba(255,205,110,.20)}
+.townCase{fill:none;stroke:#fff;stroke-width:5;vector-effect:non-scaling-stroke;pointer-events:none;opacity:.85;fill-rule:evenodd}
+.townLine{fill:none;stroke:#7a4a12;stroke-width:2;vector-effect:non-scaling-stroke;pointer-events:none;fill-rule:evenodd}
+#map.sat .townCase{stroke:#000;opacity:.45}
+#map.sat .townLine{stroke:#ffcf70}
+.tagBg{fill:rgba(255,255,255,.78);pointer-events:none}
+#map.sat .tagBg{fill:rgba(0,0,0,.42)}
+.townName{font-size:15px;font-weight:700;fill:#4a3208;text-anchor:middle;dominant-baseline:central;pointer-events:none;
   stroke:rgba(255,255,255,.9);stroke-width:3.5px;paint-order:stroke}
 .ctyCase{fill:none;stroke:#fff;stroke-width:5;vector-effect:non-scaling-stroke;pointer-events:none;opacity:.85}
 .ctyLine{fill:none;stroke:#34495e;stroke-width:2;stroke-dasharray:10 5;vector-effect:non-scaling-stroke;pointer-events:none}
@@ -199,3 +207,5 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 #map.sat .ctyCase{stroke:#000;opacity:.5}
 #map.sat .ctyLine{stroke:#fff}
 #map.sat .ctyName{fill:#fff;stroke:rgba(0,0,0,.75)}
+
+#map.sat .townName{fill:#fff;stroke:rgba(0,0,0,.85)}

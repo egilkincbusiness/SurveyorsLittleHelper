@@ -1,4 +1,4 @@
-Surveyor's Little Helper - SLH-v0.8
+Surveyor's Little Helper - SLH-v0.9
 Put every file in this folder at the top level of your GitHub repository (keep the data and icons folders).
 data/townships.json and data/ngs.json are included. ngs.json has Knox County marks only so far.
 To add Cedar: download Cedar from the NGS datasheets page, then run  python convert_ngs.py knox.zip cedar.zip  and replace data/ngs.json.
@@ -13,3 +13,6 @@ New in v0.8: every section of each loaded county the search circle touches is dr
 Counties in data/counties.json are the loaded ones (sections outside them show nothing). To add a county later, add its outline to
 counties.json and its sections and surveys to the data files.
 Optional data/states.json (from collect_states.py) adds the neighboring state's line and name tag (South Dakota).
+
+New in v0.9: data/places.json (21 incorporated towns, from collect_places.py) drives town shading, outlines and names on all map styles.
+data/ngs.json now holds Knox and Cedar marks (226). The zoom-out cap is ZOOM.min near the top of app.js.
