@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.11';
+const VERSION = 'SLH-v0.12';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -17,7 +17,7 @@ const state = {
   mode: 'gps',          // 'gps' | 'manual'
   radiusIdx: 0,         // 0 = current section only, then 1/4-mile steps
   tab: 'map',
-  filters: { ls: '', sub: '', y0: null, y1: null, sec: null },
+  filters: { ls: new Set(), sub: new Set(), y0: null, y1: null, sec: null },
   sort: 'near',
   pickMode: false,
   shown: PAGE,
@@ -229,10 +229,10 @@ async function loadNgs() {
 /* ---------- compute what is near, what is in range, which surveys qualify ---------- */
 const y0Of = f => f.y0 == null ? D.yMin : f.y0, y1Of = f => f.y1 == null ? D.yMax : f.y1;
 const yearsOn = f => y0Of(f) > D.yMin || y1Of(f) < D.yMax;
-const anyFilter = f => f.ls || f.sub || f.sec || yearsOn(f);
+const anyFilter = f => f.ls.size || f.sub.size || f.sec || yearsOn(f);
 function passes(sv, f, skip) {            // skip: 'ls' or 'sub' leaves that one filter out (used to build its choices)
-  if (skip !== 'ls' && f.ls && sv.ls !== f.ls) return false;
-  if (skip !== 'sub' && f.sub && sv.sub !== f.sub) return false;
+  if (skip !== 'ls' && f.ls.size && !f.ls.has(sv.ls)) return false;
+  if (skip !== 'sub' && f.sub.size && !f.sub.has(sv.sub)) return false;
   if (yearsOn(f)) {
     const y = +(sv.date || '').slice(0, 4);
     if (!y || y < y0Of(f) || y > y1Of(f)) return false;
@@ -458,30 +458,28 @@ function setYears(a, b) {                   // keep the two number boxes and the
   $('yrFill').style.right = ((D.yMax - b) / Math.max(1, D.yMax - D.yMin) * 100) + '%';
   $('rY0').style.zIndex = a === b && a > (D.yMin + D.yMax) / 2 ? 3 : 2; $('rY1').style.zIndex = 2.5;
 }
+const lsEntries = () => {
+  const e = [...V.lsCount.entries()];
+  for (const c of state.filters.ls) if (!V.lsCount.has(c)) e.push([c, 0]);
+  return e.sort((a, b) => (a[0] === 'BLM' ? -1 : b[0] === 'BLM' ? 1 : (+a[0] - +b[0]) || String(a[0]).localeCompare(b[0])));
+};
+const subEntries = () => {
+  const e = [...V.subCount.entries()];
+  for (const c of state.filters.sub) if (!V.subCount.has(c)) e.push([c, 0]);
+  return e.sort((a, b) => a[0].localeCompare(b[0]));
+};
+function pickText(set, total, one) {
+  return set.size === 0 ? `All (${total})` : set.size === 1 ? one([...set][0]) : `${set.size} selected`;
+}
 function renderFilters() {
-  const sel = $('fLs'), cur = state.filters.ls;
-  const entries = [...V.lsCount.entries()];
-  if (cur && !V.lsCount.has(cur)) entries.push([cur, 0]);
-  entries.sort((a, b) => (a[0] === 'BLM' ? -1 : b[0] === 'BLM' ? 1 : (+a[0] - +b[0]) || String(a[0]).localeCompare(b[0])));
-  const sig = JSON.stringify(entries) + cur + state.names;
-  if (sel.dataset.sig !== sig) {
-    sel.innerHTML = `<option value="">All surveyors (${[...V.lsCount.values()].reduce((a, b) => a + b, 0)})</option>` +
-      entries.map(([ls, n]) => `<option value="${esc(ls)}"${ls === cur ? ' selected' : ''}>${esc(lsLabel(ls))} (${n})</option>`).join('');
-    sel.dataset.sig = sig;
-  }
-  const ss = $('fSub'), subs = [...V.subCount.entries()], curSub = state.filters.sub;
-  if (curSub && !V.subCount.has(curSub)) subs.push([curSub, 0]);
-  subs.sort((a, b) => a[0].localeCompare(b[0]));
-  const showSub = subs.length > 0;
-  ss.parentNode.classList.toggle('hidden', !showSub);
+  const f = state.filters;
+  const lsTotal = [...V.lsCount.values()].reduce((a, b) => a + b, 0), subTotal = [...V.subCount.values()].reduce((a, b) => a + b, 0);
+  $('fLs').textContent = pickText(f.ls, lsTotal, lsLabel);
+  $('fSub').textContent = pickText(f.sub, subTotal, x => x);
+  const showSub = V.subCount.size > 0 || f.sub.size > 0;
+  $('fSub').parentNode.classList.toggle('hidden', !showSub);
   $('fLs').parentNode.classList.toggle('full', !showSub);
-  const sig2 = JSON.stringify(subs) + curSub;
-  if (showSub && ss.dataset.sig !== sig2) {
-    ss.innerHTML = `<option value="">All (${[...V.subCount.values()].reduce((a, b) => a + b, 0)})</option>` +
-      subs.map(([n, c]) => `<option value="${esc(n)}"${n === curSub ? ' selected' : ''}>${esc(n)} (${c})</option>`).join('');
-    ss.dataset.sig = sig2;
-  }
-  setYears(y0Of(state.filters), y1Of(state.filters));
+  setYears(y0Of(f), y1Of(f));
   const chips = [];
   if (state.filters.sec) {
     const s = D.byKey.get(state.filters.sec);
@@ -492,6 +490,25 @@ function renderFilters() {
   $('clearBtn').classList.toggle('hidden', !any);
   $('sortBtn').textContent = 'Sort: ' + (state.sort === 'near' ? 'Nearest' : 'Newest');
 }
+/* ---------- multi-select panel (surveyors and subdivisions) ---------- */
+const pick = { kind: null, draft: new Set(), q: '', opts: [] };
+function openPick(kind) {
+  pick.kind = kind; pick.q = ''; pick.draft = new Set(state.filters[kind]);
+  pick.opts = (kind === 'ls' ? lsEntries() : subEntries()).map(([v, n]) => ({ v, n, text: kind === 'ls' ? lsLabel(v) : v }));
+  $('pickTitle').textContent = kind === 'ls' ? 'Surveyors' : 'Subdivisions';
+  $('pickQ').value = ''; $('pickQ').placeholder = kind === 'ls' ? 'Search number or name' : 'Search subdivisions';
+  renderPick(); openUi('pick');
+}
+function pickShown() { const q = pick.q.trim().toLowerCase(); return pick.opts.filter(o => !q || o.text.toLowerCase().includes(q)); }
+function renderPick() {
+  const shown = pickShown();
+  $('pickList').innerHTML = shown.length ? shown.map(o =>
+    `<label class="prow"><input type="checkbox" data-v="${esc(o.v)}"${pick.draft.has(o.v) ? ' checked' : ''}><span>${esc(o.text)}</span><b>${o.n}</b></label>`).join('')
+    : '<div class="empty">Nothing matches.</div>';
+  $('pickAll').textContent = pick.q.trim() ? 'Select shown' : 'Select all';
+  pickApplyText();
+}
+function pickApplyText() { $('pickApply').textContent = pick.draft.size ? `Apply (${pick.draft.size})` : 'Apply (show all)'; }
 function sectionsText(sv) {
   if (sv.town) {
     const lots = String(sv.lot || '');
@@ -1006,6 +1023,7 @@ function closeUi(name) {
   else if (name === 'menu') $('menu').classList.add('hidden');
   else if (name === 'layers') $('layersOv').classList.add('hidden');
   else if (name === 'about') $('disclaimer').classList.add('hidden');
+  else if (name === 'pick') $('pickOv').classList.add('hidden');
 }
 window.addEventListener('popstate', e => {
   const d = (e.state && e.state.slh) || 0;
@@ -1023,6 +1041,7 @@ function openUi(name) {
   if (nav.stack.includes(name)) return;
   if (name === 'menu') $('menu').classList.remove('hidden');
   else if (name === 'layers') $('layersOv').classList.remove('hidden');
+  else if (name === 'pick') $('pickOv').classList.remove('hidden');
   pushUi(name);
 }
 function showTab(t) {
@@ -1072,8 +1091,15 @@ function wire() {
   $('pinBtn').onclick = () => { $('radius').value = 0; $('radius').oninput({ target: $('radius') }); };
   $('pinBtn').classList.add('on');
 
-  $('fLs').onchange = e => { state.filters.ls = e.target.value; state.shown = PAGE; refresh(); };
-  $('fSub').onchange = e => { state.filters.sub = e.target.value; state.shown = PAGE; refresh(); };
+  $('fLs').onclick = () => openPick('ls');
+  $('fSub').onclick = () => openPick('sub');
+  $('pickOv').onclick = e => { if (e.target === $('pickOv')) unwind('pick'); };
+  $('pickClose').onclick = () => unwind('pick');
+  $('pickQ').oninput = e => { pick.q = e.target.value; renderPick(); };
+  $('pickList').onchange = e => { const c = e.target; if (c.dataset.v === undefined) return; c.checked ? pick.draft.add(c.dataset.v) : pick.draft.delete(c.dataset.v); pickApplyText(); };
+  $('pickAll').onclick = () => { for (const o of pickShown()) pick.draft.add(o.v); renderPick(); };
+  $('pickClear').onclick = () => { pick.draft.clear(); renderPick(); };
+  $('pickApply').onclick = () => { state.filters[pick.kind] = new Set(pick.draft); state.shown = PAGE; unwind('pick'); refresh(); };
   const setRange = (a, b, live) => {             // a, b: years; handle order is kept (start never after end)
     a = Math.max(D.yMin, Math.min(D.yMax, Math.round(a) || D.yMin)); b = Math.max(D.yMin, Math.min(D.yMax, Math.round(b) || D.yMax));
     if (a > b) [a, b] = [b, a];
@@ -1087,7 +1113,7 @@ function wire() {
   }
   for (const id of ["fY0", "fY1"]) $(id).onchange = () => setRange(+$('fY0').value, +$('fY1').value, false);
   $('optTownSv').onchange = e => { state.townSv = e.target.checked; store('slhTownSv', state.townSv ? '1' : '0'); state.shown = PAGE; refresh(); };
-  $('clearBtn').onclick = () => { state.filters = { ls: '', sub: '', y0: null, y1: null, sec: null }; state.shown = PAGE; refresh(); };
+  $('clearBtn').onclick = () => { state.filters = { ls: new Set(), sub: new Set(), y0: null, y1: null, sec: null }; state.shown = PAGE; refresh(); };
   $('sortBtn').onclick = () => { state.sort = state.sort === 'near' ? 'new' : 'near'; refresh(); };
   $('chips').onclick = e => { if (e.target.dataset.chip === 'sec') { state.filters.sec = null; refresh(); } };
   $('moreBtn').onclick = () => { state.shown += PAGE; renderList(); };

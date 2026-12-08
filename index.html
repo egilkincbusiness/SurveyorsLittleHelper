@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.11">
+<link rel="stylesheet" href="style.css?v=0.12">
 </head>
 <body>
 
@@ -65,8 +65,8 @@
 
   <section id="tab-list" class="tab hidden">
     <div id="filters">
-      <label class="f"><span>Surveyor</span><select id="fLs"></select></label>
-      <label class="f hidden"><span>Subdivision</span><select id="fSub"></select></label>
+      <div class="f"><span>Surveyor</span><button id="fLs" class="pickBtn"></button></div>
+      <div class="f hidden"><span>Subdivision</span><button id="fSub" class="pickBtn"></button></div>
       <div class="f full" id="yrBox"><span>Years</span>
         <div id="yrRow">
           <select id="fY0" aria-label="From year"></select>
@@ -126,6 +126,15 @@
   </div>
 </div>
 
+<div id="pickOv" class="overlay hidden">
+  <div id="pickSheet" role="dialog" aria-label="Choose">
+    <div id="pickHead"><b id="pickTitle"></b><button id="pickClose" aria-label="Close">✕</button></div>
+    <input type="search" id="pickQ" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div id="pickList"></div>
+    <div id="pickFoot"><button id="pickClear" class="link">Clear</button><button id="pickAll" class="link"></button><button id="pickApply" class="primary"></button></div>
+  </div>
+</div>
+
 <div id="disclaimer" class="overlay hidden">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dTitle">
     <h2 id="dTitle">Before you use this</h2>
@@ -144,6 +153,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.11"></script>
+<script src="app.js?v=0.12"></script>
 </body>
 </html>
