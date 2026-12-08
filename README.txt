@@ -1,4 +1,4 @@
-Surveyor's Little Helper - SLH-v0.10
+Surveyor's Little Helper - SLH-v0.11
 Put every file in this folder at the top level of your GitHub repository (keep the data and icons folders).
 data/townships.json and data/ngs.json are included. ngs.json has Knox County marks only so far.
 To add Cedar: download Cedar from the NGS datasheets page, then run  python convert_ngs.py knox.zip cedar.zip  and replace data/ngs.json.
@@ -21,3 +21,5 @@ New in v0.10: data/cities.json holds 495 surveys filed by town and subdivision (
 They show in the list for the town you are standing in; Settings > "Include town surveys" adds every town within the search distance.
 List filters are now one compact block: Surveyor, Subdivision (only when town surveys are in range) and a two-handle Years slider (tap a year to type it).
 County and state name tags are drawn over the survey-count circles and under town names.
+
+New in v0.11: the year boxes are now pick-lists (no keyboard pops up), which should stop the bottom Map/List bar from disappearing; short screens hide the distance slider.

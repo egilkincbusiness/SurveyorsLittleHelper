@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.10';
+const VERSION = 'SLH-v0.11';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -1085,7 +1085,7 @@ function wire() {
     $(id).oninput = () => setRange(+$('rY0').value, +$('rY1').value, true);
     $(id).onchange = () => setRange(+$('rY0').value, +$('rY1').value, false);
   }
-  for (const id of ['fY0', 'fY1']) $(id).onchange = () => setRange(+$('fY0').value, +$('fY1').value, false);
+  for (const id of ["fY0", "fY1"]) $(id).onchange = () => setRange(+$('fY0').value, +$('fY1').value, false);
   $('optTownSv').onchange = e => { state.townSv = e.target.checked; store('slhTownSv', state.townSv ? '1' : '0'); state.shown = PAGE; refresh(); };
   $('clearBtn').onclick = () => { state.filters = { ls: '', sub: '', y0: null, y1: null, sec: null }; state.shown = PAGE; refresh(); };
   $('sortBtn').onclick = () => { state.sort = state.sort === 'near' ? 'new' : 'near'; refresh(); };
@@ -1116,6 +1116,8 @@ function wire() {
   new ResizeObserver(() => { sizeMap(); applyView(); }).observe($('mapWrap'));
   window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); }, { passive: true });
   document.addEventListener('focusin', () => setTimeout(() => window.scrollTo(0, 0), 50));
+  document.addEventListener('focusout', () => setTimeout(() => window.scrollTo(0, 0), 50));
+  if (window.visualViewport) for (const ev of ['scroll', 'resize']) visualViewport.addEventListener(ev, () => { if (visualViewport.offsetTop || visualViewport.offsetLeft) window.scrollTo(0, 0); });
 }
 
 /* ---------- "new version available" notice ---------- */
@@ -1144,7 +1146,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
     $('subLabel').textContent = 'Check your connection and reload. ' + err.message;
     return;
   }
-  for (const id of ['rY0', 'rY1', 'fY0', 'fY1']) { $(id).min = D.yMin; $(id).max = D.yMax; }
+  for (const id of ['rY0', 'rY1']) { $(id).min = D.yMin; $(id).max = D.yMax; }
+  for (const id of ['fY0', 'fY1']) { let o = ''; for (let y = D.yMin; y <= D.yMax; y++) o += `<option>${y}</option>`; $(id).innerHTML = o; }
   state.ready = true;
   checkVersion();
   applyBasemap();

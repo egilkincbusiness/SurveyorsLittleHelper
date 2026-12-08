@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.10">
+<link rel="stylesheet" href="style.css?v=0.11">
 </head>
 <body>
 
@@ -69,10 +69,10 @@
       <label class="f hidden"><span>Subdivision</span><select id="fSub"></select></label>
       <div class="f full" id="yrBox"><span>Years</span>
         <div id="yrRow">
-          <input type="number" id="fY0" inputmode="numeric" aria-label="From year">
+          <select id="fY0" aria-label="From year"></select>
           <div id="yrSlider"><div id="yrTrack"></div><div id="yrFill"></div>
             <input type="range" id="rY0" step="1" aria-label="From year"><input type="range" id="rY1" step="1" aria-label="To year"></div>
-          <input type="number" id="fY1" inputmode="numeric" aria-label="To year">
+          <select id="fY1" aria-label="To year"></select>
         </div></div>
       <div id="chips"></div>
       <div id="listBar">
@@ -144,6 +144,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.10"></script>
+<script src="app.js?v=0.11"></script>
 </body>
 </html>
