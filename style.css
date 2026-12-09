@@ -249,3 +249,11 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 .prow b{font-weight:600;color:var(--mut);font-size:15px}
 #pickFoot{display:flex;align-items:center;gap:14px;padding-top:10px}
 #pickFoot .primary{width:auto;margin:0 0 0 auto;padding:12px 18px;font-size:17px}
+
+/* v0.13: filter pill and toast */
+#filterPill{position:absolute;top:10px;left:10px;right:10px;margin:0 auto;width:fit-content;max-width:calc(100% - 20px);display:flex;align-items:center;gap:10px;
+  background:var(--amber);color:#fff;border:0;border-radius:999px;padding:8px 8px 8px 14px;font-size:14px;box-shadow:0 2px 6px rgba(0,0,0,.3);z-index:4}
+#filterPill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#filterPill b{flex:none;background:rgba(0,0,0,.22);border-radius:999px;padding:3px 10px;font-size:13px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:150px;background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:15px;z-index:20;max-width:calc(100% - 32px);text-align:center}
+.empty .primary{margin-top:10px}

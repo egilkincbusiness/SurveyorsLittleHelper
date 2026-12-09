@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.12';
+const VERSION = 'SLH-v0.13';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -338,7 +338,8 @@ function compute() {
   for (const i of near) counts.set(i.s.key, (D.bySec.get(i.s.key) || []).filter(sv => passes(sv, f)).length);
 
   const own = hasLoc ? (countyAt(ref.lon, ref.lat) || (current && current.s.county) || null) : null;
-  V = { ref, proj, R, near, current, included, results, lsCount, subCount, townIn, counts, infoByKey, hasLoc, own };
+  const subPresent = new Set(); for (const sv of tcand.keys()) if (sv.sub) subPresent.add(sv.sub);
+  V = { ref, proj, R, near, current, included, results, lsCount, subCount, subPresent, townIn, counts, infoByKey, hasLoc, own };
   return V;
 }
 
@@ -420,10 +421,31 @@ function commitCenter() {
 }
 
 /* ---------- rendering: header, list, map ---------- */
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 3500);
+}
+function clearFilters() { state.filters = { ls: new Set(), sub: new Set(), y0: null, y1: null, sec: null }; state.shown = PAGE; refresh(); }
+function filterWords(f) {
+  const w = [];
+  if (f.sec) w.push('one section');
+  if (f.ls.size) w.push(`${f.ls.size} surveyor${f.ls.size > 1 ? 's' : ''}`);
+  if (f.sub.size) w.push(`${f.sub.size} subdivision${f.sub.size > 1 ? 's' : ''}`);
+  if (yearsOn(f)) w.push(`years ${y0Of(f)}–${y1Of(f)}`);
+  return w.join(', ');
+}
 function refresh() {
   if (!state.ready) return;
   compute();
+  const fs = state.filters;                       // subdivision picks belong to a place: drop them once none of them is in range
+  if (V.hasLoc && fs.sub.size && ![...fs.sub].some(n => V.subPresent.has(n))) {
+    fs.sub = new Set(); compute(); toast('Subdivision filter cleared (none in this area)');
+  }
   renderHeader(); renderFilters(); renderList(); renderMap(); renderMenu();
+  const on = anyFilter(state.filters);
+  $('filterPill').classList.toggle('hidden', !on);
+  if (on) $('filterPill').firstElementChild.textContent = 'Filters on: ' + filterWords(state.filters);
 }
 function renderHeader() {
   const L = $('secLabel'), S = $('subLabel');
@@ -550,7 +572,7 @@ function renderList() {
     if (state.radiusIdx === 0 && !V.current) why = 'You are not inside a mapped section. Slide the distance up to look around you.';
     else if (anyFilter(state.filters)) why = 'No surveys match these filters. Try clearing them or sliding the distance up.';
     else if (state.radiusIdx === 0) why = 'No surveys on file for this section. Slide the distance up to look at nearby sections.';
-    ul.innerHTML = `<li class="empty">${why}</li>`; $('moreBtn').classList.add('hidden'); return;
+    ul.innerHTML = `<li class="empty">${why}${anyFilter(state.filters) ? `<br><b>Active: ${esc(filterWords(state.filters))}</b><br><button class="primary" data-clear="1">Clear filters</button>` : ''}</li>`; $('moreBtn').classList.add('hidden'); return;
   }
   const shown = V.results.slice(0, state.shown);
   ul.innerHTML = shown.map((r, i) => {
@@ -1113,11 +1135,13 @@ function wire() {
   }
   for (const id of ["fY0", "fY1"]) $(id).onchange = () => setRange(+$('fY0').value, +$('fY1').value, false);
   $('optTownSv').onchange = e => { state.townSv = e.target.checked; store('slhTownSv', state.townSv ? '1' : '0'); state.shown = PAGE; refresh(); };
-  $('clearBtn').onclick = () => { state.filters = { ls: new Set(), sub: new Set(), y0: null, y1: null, sec: null }; state.shown = PAGE; refresh(); };
+  $('clearBtn').onclick = clearFilters;
   $('sortBtn').onclick = () => { state.sort = state.sort === 'near' ? 'new' : 'near'; refresh(); };
   $('chips').onclick = e => { if (e.target.dataset.chip === 'sec') { state.filters.sec = null; refresh(); } };
   $('moreBtn').onclick = () => { state.shown += PAGE; renderList(); };
+  $('filterPill').onclick = clearFilters;
   $('results').onclick = e => {
+    if (e.target.dataset.clear) { clearFilters(); return; }
     const b = e.target.closest('[data-multi]'); if (!b) return;
     $('sh' + b.dataset.multi).classList.toggle('hidden');
   };
