@@ -278,3 +278,13 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 .shield{fill:#fff;stroke:#1f2a26;stroke-width:1.6px}
 .shield.ST{stroke:#1d4ed8}
 .shieldTx{font:700 13px Inter,system-ui,sans-serif;text-anchor:middle;dominant-baseline:central;fill:#111;pointer-events:none}
+
+/* v0.14b: roads drawn as a colored edge either side of the section line */
+.secTop{fill:none;stroke:#8b958d;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none;fill-rule:evenodd}
+#map.sat .secTop{stroke:rgba(255,255,255,.9)}
+.roadCase.rt2{stroke:#c0602b;stroke-width:4.6}.roadLine.rt2{stroke:#fff3df;stroke-width:2.6}
+.roadCase.rt3{stroke:#c0602b;stroke-width:3.8}.roadLine.rt3{stroke:#fff3df;stroke-width:2}
+.roadCase.rt4{stroke:#c0602b;stroke-width:3;opacity:.7}.roadLine.rt4{stroke:#fff3df;stroke-width:1.2}
+#map.sat .roadCase.rt2,#map.sat .roadCase.rt3,#map.sat .roadCase.rt4{stroke:#ff9d42}
+#map.sat .roadLine.rt2,#map.sat .roadLine.rt3{stroke:#fff}
+#map.road .rt3,#map.road .rt4,#map.road .rt5{display:none!important}     /* the Map picture already shows streets and minor roads */

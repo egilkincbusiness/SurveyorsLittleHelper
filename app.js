@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.14';
+const VERSION = 'SLH-v0.15';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -742,13 +742,15 @@ function buildRoads(proj) {
     if (p0 && (r.bb[2] < p0[0] - 0.02 || r.bb[0] > p1[0] + 0.02 || r.bb[3] < p0[1] - 0.02 || r.bb[1] > p1[1] + 0.02)) continue;
     const P = new Array(r.c.length);
     let x0 = 1e12, y0 = 1e12, x1 = -1e12, y1 = -1e12;
+    const Wm = new Array(r.c.length / 2);
     for (let i = 0; i < r.c.length; i += 2) {
       const q = proj.fwd(r.c[i], r.c[i + 1]), x = q[0], y = -q[1];
       P[i] = x; P[i + 1] = y;
+      Wm[i / 2] = i ? Wm[i / 2 - 1] + Math.hypot(x - P[i - 2], y - P[i - 1]) : 0;
       if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
     if (x1 < a || x0 > c || -y0 < b || -y1 > d) continue;
-    out[r.t].push({ n: r.n, h: r.h, k: r.k, p: P, x0, x1, y0, y1 });
+    out[r.t].push({ n: r.n, h: r.h, k: r.k, p: P, w: Wm, x0, x1, y0, y1 });
   }
   roadsByTier = out;
 }
@@ -787,7 +789,8 @@ function renderMap() {
     mk('sec' + (i.inside ? ' cur' : i.in ? ' in' : '') + (i.in || i.inside ? ' c' + lvl(V.counts.get(i.s.key) || 0) : '') +
       (state.selected === i.s.key ? ' sel' : '') + (isOc(i) ? ' oc' : ''), pathD(i.pp));
   buildRoads(proj);
-  if (roadsByTier && state.basemap !== 'map') {              // on the Map style the picture already has road lines; only the names are ours
+  const topGrid = V.near.map(i => pathD(i.pp)).join('');
+  if (roadsByTier) {
     const g = document.createElementNS(NS, 'g'); g.setAttribute('id', 'gRoads');
     for (const t of [5, 4, 3, 2, 1]) {
       const list = roadsByTier[t]; if (!list.length) continue;
@@ -796,6 +799,7 @@ function renderMap() {
       for (const cls of ['roadCase', 'roadLine']) { const p = document.createElementNS(NS, 'path'); p.setAttribute('class', cls + ' rt' + t); p.setAttribute('d', d); g.appendChild(p); }
     }
     gWorld.appendChild(g);
+    mk('secTop', topGrid);                                   // section lines stay on top, so a road shows as a colored edge on each side
   }
   if (townD.length) { const d = townD.join(''); mk('townCase', d); mk('townLine', d); }
   if (state.cty) for (const r of regions) {
@@ -872,6 +876,8 @@ function roadLabels(g, sx, sy, W, H, px, avoid) {
   if (!roadsByTier) return;
   const placed = [], byName = new Map();
   let count = 0;
+  const s = view.s;
+  const sp = 2 ** Math.ceil(Math.log2(260 / view.s));       // meters between repeat spots; doubles as you zoom out, so spots only drop out, never move
   const free = b => !avoid.some(r => Math.abs(r.x - b.x) < (r.w + b.w) / 2 && Math.abs(r.y - b.y) < (r.h + b.h) / 2) &&
                     !placed.some(r => Math.abs(r.x - b.x) < (r.w + b.w) / 2 && Math.abs(r.y - b.y) < (r.h + b.h) / 2);
   for (const tier of [1, 2, 3]) {
@@ -882,13 +888,16 @@ function roadLabels(g, sx, sy, W, H, px, avoid) {
       if (!text) continue;
       if (sx(r.x1) < 0 || sx(r.x0) > W || sy(r.y1) < 0 || sy(r.y0) > H) continue;
       const n = r.p.length / 2, X = new Array(n), Y = new Array(n), L = new Array(n);
-      for (let i = 0; i < n; i++) { X[i] = sx(r.p[2 * i]); Y[i] = sy(r.p[2 * i + 1]); L[i] = i ? L[i - 1] + Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]) : 0; }
+      for (let i = 0; i < n; i++) { X[i] = sx(r.p[2 * i]); Y[i] = sy(r.p[2 * i + 1]); L[i] = r.w[i] * s; }
       const total = L[n - 1];
       const tw = tier === 1 ? text.length * 8.5 + 16 : text.length * 7.4 + 10, th = tier === 1 ? 20 : 15;
       if (total < tw + 10) continue;
       const at = d => { let i = 1; while (i < n - 1 && L[i] < d) i++; const k = (d - L[i - 1]) / ((L[i] - L[i - 1]) || 1); return [X[i - 1] + (X[i] - X[i - 1]) * k, Y[i - 1] + (Y[i] - Y[i - 1]) * k]; };
+      // label spots are fixed to the road itself (its middle, then multiples of 2^n meters), so names slide with the map instead of hopping
       const cands = [total / 2];
-      for (let k = 1; total / 2 + k * 240 + tw / 2 < total; k++) cands.push(total / 2 + k * 240, total / 2 - k * 240);
+      const js = []; for (let j = 1; j * sp * s < total; j++) js.push(j);
+      js.sort((p, q) => (q & -q) - (p & -p) || p - q);           // spots that stay on the grid at coarser zooms come first, so zooming adds names but never moves one
+      for (const j of js) cands.push(j * sp * s);
       const key = tier === 1 ? r.k + text : text, gap = tier === 1 ? 280 : 200;
       for (const d of cands) {
         if (d - tw / 2 < 0 || d + tw / 2 > total) continue;
