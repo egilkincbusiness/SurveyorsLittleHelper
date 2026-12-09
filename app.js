@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.13';
+const VERSION = 'SLH-v0.14';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -30,6 +30,7 @@ const state = {
   ngs: store('slhNgs') === '1',
   townSv: store('slhTownSv') === '1',    // include surveys filed by town (no section)
   names: store('slhNames') === '1',      // show surveyor last names
+  roads: store('slhRoads') !== '0',        // road lines and big road names
   towns: store('slhTown') !== '0',        // town shading, outlines and names
   cty: store('slhCty') !== '0',          // county lines, labels and neighbor tint
   selMark: null,
@@ -75,7 +76,7 @@ function fmtDist(m) {
 function makeProj(lat0, lon0) {
   const ky = Math.PI / 180 * 6371008.8;
   const kx = ky * Math.cos(lat0 * Math.PI / 180);
-  return { kx, ky, lat0, lon0, fwd: (lon, lat) => [(lon - lon0) * kx, (lat - lat0) * ky] };
+  return { kx, ky, lat0, lon0, fwd: (lon, lat) => [(lon - lon0) * kx, (lat - lat0) * ky], inv: (x, y) => [lon0 + x / kx, lat0 + y / ky] };
 }
 function pip(x, y, ring) {
   let inside = false;
@@ -113,7 +114,7 @@ function distToPolys(x, y, pp) {
 /* ---------- data ---------- */
 async function loadData() {
   const get = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-  const [sec, sur, ros, twp, cty, sts, plc, cit] = await Promise.all([
+  const [sec, sur, ros, twp, cty, sts, plc, cit, rds] = await Promise.all([
     get('data/sections_all.json'), get('data/surveys_all.json'),
     get('data/surveyors.json').catch(() => ({})),
     get('data/townships.json').catch(() => null),
@@ -121,8 +122,14 @@ async function loadData() {
     get('data/states.json').catch(() => null),      // optional: neighboring states, used for lines and name tags
     get('data/places.json').catch(() => null),      // optional: incorporated places (towns)
     get('data/cities.json').catch(() => null),      // optional: surveys filed by town and subdivision
+    get('data/roads.json').catch(() => null),       // optional: roads (Census TIGER) in four levels
   ]);
   D.roster = ros || {};
+  D.roads = ((rds && rds.roads) || []).map(r => {
+    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+    for (let i = 0; i < r.c.length; i += 2) { const x = r.c[i], y = r.c[i + 1]; if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > d) d = y; }
+    return { t: r.t, n: r.n || '', h: r.h || '', k: r.k || '', c: r.c, bb: [a, b, c, d] };
+  });
   for (const f of (twp && twp.features) || []) {
     const polys = f.type === 'Polygon' ? [f.coords] : f.coords;
     let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
@@ -593,6 +600,7 @@ function renderMenu() {
   $('lyNgs').checked = state.ngs;
   $('lyCty').checked = state.cty;
   $('lyTown').checked = state.towns;
+  $('lyRoads').checked = state.roads;
   $('optNames').checked = state.names;
   $('optTownSv').checked = state.townSv;
   $('mapNote').classList.toggle('hidden', !(state.basemap === 'map' && !CFG.cartoKey));
@@ -621,6 +629,8 @@ function sizeMap() {
 function applyView() {
   const t = `translate(${view.W / 2 - view.cx * view.s} ${view.H / 2 - view.cy * view.s}) scale(${view.s})`;
   gWorld.setAttribute('transform', t);
+  const ppm = MI * view.s;                                   // pixels per mile: which road levels show
+  for (const [c, min] of [['z2', 22], ['z3', 50], ['z4', 100]]) svg.classList.toggle(c, ppm >= min);
   let off = '';
   if (tileRef && mapRef) off = ` translate(${-(mapRef.lon0 - tileRef.lon0) * tileRef.kx} ${(mapRef.lat0 - tileRef.lat0) * tileRef.ky})`;
   gTiles.setAttribute('transform', t + off);
@@ -632,7 +642,7 @@ const HI = (window.devicePixelRatio || 1) > 1.5;
 const SRC = {
   sat: { maxZ: 16, url: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`,
     attrib: 'Imagery: USGS The National Map (USDA NAIP)' },
-  carto: { maxZ: 18, url: (z, x, y) => `https://basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}${HI ? '@2x' : ''}.png?key=${encodeURIComponent(CFG.cartoKey)}`,
+  carto: { maxZ: 18, url: (z, x, y) => `https://basemaps.cartocdn.com/rastertiles/${state.roads && D.roads.length ? 'voyager_nolabels' : 'voyager'}/${z}/${x}/${y}${HI ? '@2x' : ''}.png?key=${encodeURIComponent(CFG.cartoKey)}`,
     attrib: '© OpenStreetMap contributors © CARTO' },
   topo: { maxZ: 16, url: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/${z}/${y}/${x}`,
     attrib: 'Map: USGS The National Map' },
@@ -690,7 +700,7 @@ function applyBasemap() {
   svg.classList.toggle('road', state.basemap === 'map');
   const src = tileSrc();
   $('attrib').classList.toggle('hidden', !src);
-  if (src) $('attrib').textContent = src.attrib;
+  if (src) $('attrib').textContent = src.attrib + (state.roads && D.roads.length ? ' · Roads: U.S. Census Bureau' : '');
   gTiles.style.filter = state.basemap === 'sat' ? 'contrast(1.22) saturate(1.15)' : state.basemap === 'map' ? 'contrast(1.3) saturate(1.35)' : '';
   clearTiles();
   applyView();
@@ -716,6 +726,31 @@ function pathD(pp) {
     d += ring.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1)).join('') + 'Z';
   }
   return d;
+}
+/* Roads: projected once per render, grouped by level (1 highways, 2 county and rural roads, 3 town streets,
+   4 unnamed minor roads, 5 trails). Only roads near the sections being drawn are kept. */
+let roadsByTier = null;
+function buildRoads(proj) {
+  roadsByTier = null;
+  if (!state.roads || !D.roads.length || !V.near.length) return;
+  let a = 1e12, b = 1e12, c = -1e12, d = -1e12;
+  for (const i of V.near) for (const q of i.pp[0][0]) { if (q[0] < a) a = q[0]; if (q[0] > c) c = q[0]; if (q[1] < b) b = q[1]; if (q[1] > d) d = q[1]; }
+  const m = 1700; a -= m; b -= m; c += m; d += m;
+  const p0 = proj.inv ? proj.inv(a, b) : null, p1 = proj.inv ? proj.inv(c, d) : null;
+  const out = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+  for (const r of D.roads) {
+    if (p0 && (r.bb[2] < p0[0] - 0.02 || r.bb[0] > p1[0] + 0.02 || r.bb[3] < p0[1] - 0.02 || r.bb[1] > p1[1] + 0.02)) continue;
+    const P = new Array(r.c.length);
+    let x0 = 1e12, y0 = 1e12, x1 = -1e12, y1 = -1e12;
+    for (let i = 0; i < r.c.length; i += 2) {
+      const q = proj.fwd(r.c[i], r.c[i + 1]), x = q[0], y = -q[1];
+      P[i] = x; P[i + 1] = y;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 < a || x0 > c || -y0 < b || -y1 > d) continue;
+    out[r.t].push({ n: r.n, h: r.h, k: r.k, p: P, x0, x1, y0, y1 });
+  }
+  roadsByTier = out;
 }
 function lvl(n) { return n >= 6 ? 3 : n >= 3 ? 2 : n >= 1 ? 1 : 0; }
 function renderMap() {
@@ -751,6 +786,17 @@ function renderMap() {
   for (const i of special)
     mk('sec' + (i.inside ? ' cur' : i.in ? ' in' : '') + (i.in || i.inside ? ' c' + lvl(V.counts.get(i.s.key) || 0) : '') +
       (state.selected === i.s.key ? ' sel' : '') + (isOc(i) ? ' oc' : ''), pathD(i.pp));
+  buildRoads(proj);
+  if (roadsByTier && state.basemap !== 'map') {              // on the Map style the picture already has road lines; only the names are ours
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('id', 'gRoads');
+    for (const t of [5, 4, 3, 2, 1]) {
+      const list = roadsByTier[t]; if (!list.length) continue;
+      let d = '';
+      for (const r of list) { const P = r.p; d += 'M' + P[0].toFixed(1) + ' ' + P[1].toFixed(1); for (let i = 2; i < P.length; i += 2) d += 'L' + P[i].toFixed(1) + ' ' + P[i + 1].toFixed(1); }
+      for (const cls of ['roadCase', 'roadLine']) { const p = document.createElementNS(NS, 'path'); p.setAttribute('class', cls + ' rt' + t); p.setAttribute('d', d); g.appendChild(p); }
+    }
+    gWorld.appendChild(g);
+  }
   if (townD.length) { const d = townD.join(''); mk('townCase', d); mk('townLine', d); }
   if (state.cty) for (const r of regions) {
     const d = pathD(r.pp);
@@ -820,12 +866,62 @@ function regionTags() {
   return out;
 }
 const inAttrib = (x, y, W, H) => !$('attrib').classList.contains('hidden') && y > H - 24 && x > 60 && x < W - 60;
+/* Road names and highway shields: bigger than the base map's, placed along straight stretches, highways first,
+   never on top of section numbers or survey counts, and each name repeated no closer than about 200 px. */
+function roadLabels(g, sx, sy, W, H, px, avoid) {
+  if (!roadsByTier) return;
+  const placed = [], byName = new Map();
+  let count = 0;
+  const free = b => !avoid.some(r => Math.abs(r.x - b.x) < (r.w + b.w) / 2 && Math.abs(r.y - b.y) < (r.h + b.h) / 2) &&
+                    !placed.some(r => Math.abs(r.x - b.x) < (r.w + b.w) / 2 && Math.abs(r.y - b.y) < (r.h + b.h) / 2);
+  for (const tier of [1, 2, 3]) {
+    if (tier === 2 && px < 45 || tier === 3 && px < 85) continue;
+    for (const r of roadsByTier[tier]) {
+      if (count >= 90) return;
+      const text = tier === 1 ? r.h : r.n;
+      if (!text) continue;
+      if (sx(r.x1) < 0 || sx(r.x0) > W || sy(r.y1) < 0 || sy(r.y0) > H) continue;
+      const n = r.p.length / 2, X = new Array(n), Y = new Array(n), L = new Array(n);
+      for (let i = 0; i < n; i++) { X[i] = sx(r.p[2 * i]); Y[i] = sy(r.p[2 * i + 1]); L[i] = i ? L[i - 1] + Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]) : 0; }
+      const total = L[n - 1];
+      const tw = tier === 1 ? text.length * 8.5 + 16 : text.length * 7.4 + 10, th = tier === 1 ? 20 : 15;
+      if (total < tw + 10) continue;
+      const at = d => { let i = 1; while (i < n - 1 && L[i] < d) i++; const k = (d - L[i - 1]) / ((L[i] - L[i - 1]) || 1); return [X[i - 1] + (X[i] - X[i - 1]) * k, Y[i - 1] + (Y[i] - Y[i - 1]) * k]; };
+      const cands = [total / 2];
+      for (let k = 1; total / 2 + k * 240 + tw / 2 < total; k++) cands.push(total / 2 + k * 240, total / 2 - k * 240);
+      const key = tier === 1 ? r.k + text : text, gap = tier === 1 ? 280 : 200;
+      for (const d of cands) {
+        if (d - tw / 2 < 0 || d + tw / 2 > total) continue;
+        const a = at(d - tw / 2), b = at(d + tw / 2), cxp = (a[0] + b[0]) / 2, cyp = (a[1] + b[1]) / 2;
+        if (cxp < 12 || cxp > W - 12 || cyp < 12 || cyp > H - 12 || inAttrib(cxp, cyp, W, H)) continue;
+        const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+        let bend = 0;                                              // keep the text on a nearly straight stretch
+        for (let i = 1; i < n - 1; i++) if (L[i] > d - tw / 2 && L[i] < d + tw / 2) bend = Math.max(bend, Math.abs((X[i] - a[0]) * dy - (Y[i] - a[1]) * dx) / len);
+        if (bend > 6) continue;
+        let deg = Math.atan2(dy, dx) * 180 / Math.PI;
+        if (deg > 90) deg -= 180; else if (deg < -90) deg += 180;
+        const rad = deg * Math.PI / 180, box = { x: cxp, y: cyp, w: Math.abs(Math.cos(rad)) * tw + Math.abs(Math.sin(rad)) * th, h: Math.abs(Math.sin(rad)) * tw + Math.abs(Math.cos(rad)) * th };
+        const prev = byName.get(key) || [];
+        if (prev.some(q => Math.hypot(q[0] - cxp, q[1] - cyp) < gap) || !free(box)) continue;
+        placed.push(box); prev.push([cxp, cyp]); byName.set(key, prev); count++;
+        const e = document.createElementNS(NS, 'g');
+        e.setAttribute('transform', `translate(${cxp.toFixed(1)} ${cyp.toFixed(1)}) rotate(${deg.toFixed(1)})`);
+        if (tier === 1) e.innerHTML = `<rect class="shield ${r.k}" x="${-tw / 2 + 2}" y="-10" width="${tw - 4}" height="20" rx="${r.k === 'US' ? 4 : 10}"/><text class="shieldTx">${esc(text)}</text>`;
+        else e.innerHTML = `<text class="roadName t${tier}">${esc(text)}</text>`;
+        g.appendChild(e);
+        break;
+      }
+    }
+  }
+}
 function drawLabels() {
   gLabels.textContent = '';
   if (!V) return;
   const { W, H, s, cx, cy } = view;
   const px = MI * s;                      // pixels per mile
   const sx = x => W / 2 + (x - cx) * s, sy = y => H / 2 + (y - cy) * s;
+  const gRoad = document.createElementNS(NS, 'g'); gLabels.appendChild(gRoad);   // road names sit under the numbers and counts
+  const avoid = [];
   if (px >= 32) {
     for (const i of V.near) {
       let x = sx(i.c[0]); const y = sy(i.c[1]);
@@ -835,9 +931,11 @@ function drawLabels() {
       const t = document.createElementNS(NS, 'text');
       t.setAttribute('class', 'secNum'); t.setAttribute('x', x); t.setAttribute('y', y - (n && (i.in || i.inside) ? 13 : 0));
       t.textContent = i.s.sec; gLabels.appendChild(t);
+      avoid.push({ x, y: y - (n && (i.in || i.inside) ? 13 : 0), w: 26, h: 18 });
       if (n && (i.in || i.inside)) {
         const g = document.createElementNS(NS, 'g');
         const w = 12 + String(n).length * 8;
+        avoid.push({ x, y: y + 7, w: w + 4, h: 24 });
         g.innerHTML = `<rect class="pillBg" x="${x - w / 2}" y="${y - 3}" width="${w}" height="20" rx="10"/>` +
           `<text class="pillTx" x="${x}" y="${y + 7.5}">${n}</text>`;
         gLabels.appendChild(g);
@@ -853,8 +951,26 @@ function drawLabels() {
       const t = document.createElementNS(NS, 'text');
       t.setAttribute('class', 'secNum'); t.setAttribute('x', x); t.setAttribute('y', y); t.textContent = n;
       t.style.fontWeight = '700'; t.style.fill = '#143325'; gLabels.appendChild(t);
+      avoid.push({ x, y, w: 20, h: 16 });
     }
   }
+  const townPlaced = [];                  // town names: biggest first, never overlapping, about 12 at most (drawn last, so roads give way)
+  if (state.towns) {
+    for (const q of townPts) {
+      if (townPlaced.length >= 12) break;
+      const bx0 = sx(q.x0), bx1 = sx(q.x1), by0 = sy(q.y0), by1 = sy(q.y1);
+      if (bx1 < 0 || bx0 > W || by1 < 0 || by0 > H) continue;
+      const w = q.name.length * 8 + 12, h = 20;
+      let x = (Math.max(bx0, 0) + Math.min(bx1, W)) / 2, y;
+      if (by1 - by0 < 26 || bx1 - bx0 < w * 0.8) { y = by0 - 12; if (y < 14) y = by1 + 12; }   // small on screen: name sits beside the town
+      else y = (Math.max(by0, 0) + Math.min(by1, H)) / 2;                                      // large: name sits on the part you can see
+      x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); y = Math.max(14, Math.min(H - 14, y));
+      if (townPlaced.some(r => Math.abs(r.x - x) < (r.w + w) / 2 && Math.abs(r.y - y) < (r.h + h) / 2)) continue;
+      townPlaced.push({ x, y, w, h, name: q.name });
+    }
+  }
+  for (const r of townPlaced) avoid.push(r);
+  roadLabels(gRoad, sx, sy, W, H, px, avoid);
   // county and state name tags: over the survey-count circles, under town names
   if (state.cty) for (const t of regionTags()) {
     const g = document.createElementNS(NS, 'g');
@@ -877,22 +993,9 @@ function drawLabels() {
       gLabels.appendChild(t);
     }
   }
-  if (state.towns) {                      // town names: biggest first, never overlapping, about 12 at most
-    const placed = [];
-    for (const q of townPts) {
-      if (placed.length >= 12) break;
-      const bx0 = sx(q.x0), bx1 = sx(q.x1), by0 = sy(q.y0), by1 = sy(q.y1);
-      if (bx1 < 0 || bx0 > W || by1 < 0 || by0 > H) continue;
-      const w = q.name.length * 8 + 12, h = 20;
-      let x = (Math.max(bx0, 0) + Math.min(bx1, W)) / 2, y;
-      if (by1 - by0 < 26 || bx1 - bx0 < w * 0.8) { y = by0 - 12; if (y < 14) y = by1 + 12; }   // small on screen: name sits beside the town
-      else y = (Math.max(by0, 0) + Math.min(by1, H)) / 2;                                      // large: name sits on the part you can see
-      x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); y = Math.max(14, Math.min(H - 14, y));
-      if (placed.some(r => Math.abs(r.x - x) < (r.w + w) / 2 && Math.abs(r.y - y) < (r.h + h) / 2)) continue;
-      placed.push({ x, y, w, h });
-      const t = document.createElementNS(NS, 'text');
-      t.setAttribute('class', 'townName'); t.setAttribute('x', x); t.setAttribute('y', y); t.textContent = q.name; gLabels.appendChild(t);
-    }
+  for (const pl of townPlaced) {
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('class', 'townName'); t.setAttribute('x', pl.x); t.setAttribute('y', pl.y); t.textContent = pl.name; gLabels.appendChild(t);
   }
   if (V.hasLoc && state.center) {
     if (V.R > 0) {
@@ -1158,6 +1261,7 @@ function wire() {
     state.ngs = e.target.checked; store('slhNgs', state.ngs ? '1' : '0');
     state.selMark = null; if (state.ngs) loadNgs(); refresh();
   };
+  $('lyRoads').onchange = e => { state.roads = e.target.checked; store('slhRoads', state.roads ? '1' : '0'); applyBasemap(); };
   $('lyTown').onchange = e => { state.towns = e.target.checked; store('slhTown', state.towns ? '1' : '0'); refresh(); };
   $('lyCty').onchange = e => { state.cty = e.target.checked; store('slhCty', state.cty ? '1' : '0'); refresh(); };
   $('optCenter').onchange = e => { setCenterMode(e.target.checked); closeMenu(); };

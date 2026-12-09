@@ -1,4 +1,4 @@
-Surveyor's Little Helper - SLH-v0.13
+Surveyor's Little Helper - SLH-v0.14
 Put every file in this folder at the top level of your GitHub repository (keep the data and icons folders).
 data/townships.json and data/ngs.json are included. ngs.json has Knox County marks only so far.
 To add Cedar: download Cedar from the NGS datasheets page, then run  python convert_ngs.py knox.zip cedar.zip  and replace data/ngs.json.
@@ -27,3 +27,5 @@ New in v0.11: the year boxes are now pick-lists (no keyboard pops up), which sho
 New in v0.12: Surveyor and Subdivision filters are multi-select panels (tick several, search, Select shown, then Apply).
 
 New in v0.13: orange "Filters on" pill on the map (tap to clear); subdivision picks clear themselves when none are in range; zero-result list names the active filters with a Clear button.
+
+New in v0.14: roads (data/roads.json from collect_roads.py): highways with number shields, county roads and town streets that appear as you zoom in, bigger road names; Roads toggle in Layers; the Map style switches to CARTO no-labels tiles so only our names show.
