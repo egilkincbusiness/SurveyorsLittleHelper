@@ -290,3 +290,11 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 #map.road .rt3,#map.road .rt4,#map.road .rt5{display:none!important}     /* the Map picture already shows streets and minor roads */
 .lhead{margin:12px 2px 2px;font-weight:700;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut)}
 .card.plat{border-left:4px solid #8a6d3b}
+#mapInfo{align-items:flex-start;flex-wrap:nowrap}
+#mapInfo>#miText{flex:1;min-width:0;align-self:center}
+#mapInfo>#miSide{display:flex;flex-direction:column;align-items:stretch;gap:6px;flex:0 0 auto;width:108px}
+#miSide>*{text-align:center;box-sizing:border-box}
+#miSide #miClose{align-self:flex-end;width:auto;padding:0 6px;line-height:1;height:26px}
+.ngsSince{margin:0 12px 8px 46px;font-size:14px}
+.ngsSince input{width:100%}
+.ngsSince .ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--mut)}

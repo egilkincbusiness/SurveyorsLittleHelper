@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.16">
+<link rel="stylesheet" href="style.css?v=0.17">
 </head>
 <body>
 
@@ -51,6 +51,7 @@
           <label class="mrow"><input type="checkbox" id="lyBlm"><span>BLM plats<small>BLM resurvey plats, whole township</small></span></label>
           <label class="mrow"><input type="checkbox" id="lySso"><span>SSO plats<small>State Surveyor's Office surveys and BLM notes, by section</small></span></label>
           <label class="mrow"><input type="checkbox" id="lyNgs"><span>NGS monuments</span></label>
+          <div id="ngsSince" class="ngsSince hidden"><div id="ngsSinceT"></div><input type="range" id="ngsSinceR" min="0" max="6" step="1"><div class="ticks"><span>Any</span><span>1960</span><span>1980</span><span>1990</span><span>2000</span><span>2010</span><span>2020</span></div></div>
           <div id="ngsNote" class="note hidden"></div>
           <label class="mrow dis"><input type="checkbox" disabled><span>BLM corners <small>coming soon</small></span></label>
         </div>
@@ -59,11 +60,13 @@
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2"/></svg>
       </button>
       <div id="mapInfo" class="hidden">
-        <div><b id="miTitle"></b><div id="miCount"></div><div id="miExtra" class="hidden"></div></div>
-        <button id="miList">View list</button>
-        <a id="miSheet" class="mibtn hidden" target="_blank" rel="noopener noreferrer">Datasheet</a>
-        <a id="miNav" class="mibtn hidden" target="_blank" rel="noopener noreferrer">Navigate</a>
-        <button id="miClose" aria-label="Close">✕</button>
+        <div id="miText"><b id="miTitle"></b><div id="miCount"></div><div id="miExtra" class="hidden"></div></div>
+        <div id="miSide">
+          <button id="miClose" aria-label="Close">✕</button>
+          <button id="miList">View list</button>
+          <a id="miSheet" class="mibtn hidden" target="_blank" rel="noopener noreferrer">Datasheet</a>
+          <a id="miNav" class="mibtn hidden" target="_blank" rel="noopener noreferrer">Navigate</a>
+        </div>
       </div>
     </div>
   </section>
@@ -161,6 +164,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.16"></script>
+<script src="app.js?v=0.17"></script>
 </body>
 </html>

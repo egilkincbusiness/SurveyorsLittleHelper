@@ -2,13 +2,15 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.16';
+const VERSION = 'SLH-v0.17';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
 const FT = 3.28084;           // feet per meter
 const CENTER = { lat: 42.6, lon: -97.65 };   // middle of Cedar/Knox, used before a location exists
 const PAGE = 100;
+const NUDGE = 20;               // px: how far a count circle steps aside from the map-center crosshair (diagonal)
+const NGS_SINCE = [0, 1960, 1980, 1990, 2000, 2010, 2020];   // 0 = any (unknown years included)
 const NS = 'http://www.w3.org/2000/svg';
 const $ = id => document.getElementById(id);
 
@@ -28,6 +30,7 @@ const state = {
   center: false,        // search from map center instead of GPS
   basemap: ['sections', 'map', 'sat'].includes(store('slhBase2')) ? store('slhBase2') : 'map',
   ngs: store('slhNgs') === '1',
+  ngsMin: Math.max(0, Math.min(6, +store('slhNgsMin') || 0)),   // index into NGS_SINCE: hide marks not recovered since that year
   glo: store('slhGlo') !== '0',          // GLO plats (original survey plats, 1800s)
   blm: store('slhBlm') !== '0',          // BLM resurvey plats
   sso: store('slhSso') !== '0',          // State Surveyor's Office surveys, notes and resurveys
@@ -480,7 +483,7 @@ function commitCenter() {
   const x = view.cx, n = -view.cy;
   if (Math.hypot(x, n) < 3) return;
   state.loc = { lat: mapRef.lat0 + n / mapRef.ky, lon: mapRef.lon0 + x / mapRef.kx, acc: 0, source: 'center' };
-  state.shown = PAGE; state.selected = null; state.selMark = null; state.rebase = true;
+  state.shown = PAGE; state.selected = null; state.rebase = true;
   refresh();
 }
 
@@ -524,7 +527,12 @@ function renderHeader() {
     else L.textContent = 'Outside the data area';
   }
   const tw = townshipAt(state.loc.lon, state.loc.lat);
-  if (V.own) A.textContent = `${V.own} County` + (tw ? ' · ' + tw : '');
+  const inTown = D.towns.find(t => state.loc.lon >= t.bbox[0] && state.loc.lon <= t.bbox[2] && state.loc.lat >= t.bbox[1] && state.loc.lat <= t.bbox[3] && inPolys(state.loc.lon, state.loc.lat, t.polys));
+  const cty = V.own || (V.current ? ((V.current.s.dir === 'E' || V.current.s.rge === 1) ? 'Cedar' : 'Knox') : null);
+  if (inTown && cty) {                       // in a town: county and section on top, the town name big underneath
+    A.textContent = `${cty} County · ${L.textContent}`;
+    L.textContent = inTown.name;
+  } else if (V.own) A.textContent = `${V.own} County` + (tw ? ' · ' + tw : '');
   else if (V.current) {
     const cedar = V.current.s.dir === 'E' || V.current.s.rge === 1;
     A.textContent = (cedar ? 'Cedar County' : 'Knox County') + (tw ? ' · ' + tw : '');
@@ -666,6 +674,8 @@ function renderMenu() {
   $('mPick').classList.toggle('hidden', state.center);
   $('optCenter').checked = state.center;
   $('lyNgs').checked = state.ngs;
+  $('ngsSince').classList.toggle('hidden', !state.ngs); $('ngsSinceR').value = state.ngsMin;
+  $('ngsSinceT').textContent = state.ngsMin ? `Recovered since ${NGS_SINCE[state.ngsMin]}` : 'Recovered since: any year';
   for (const k of ['glo', 'blm', 'sso']) $('ly' + k[0].toUpperCase() + k.slice(1)).checked = state[k];
   $('lyCty').checked = state.cty;
   $('lyTown').checked = state.towns;
@@ -887,7 +897,10 @@ function renderMap() {
   }
   $('pickBanner').classList.toggle('hidden', !state.pickMode);
   markPts = [];
-  if (state.ngs && D.marks) for (const m of D.marks) { const p = mapRef.fwd(m.lon, m.lat); markPts.push({ m, x: p[0], y: -p[1] }); }
+  const minY = NGS_SINCE[state.ngsMin];
+  if (state.ngs && D.marks) for (const m of D.marks) {
+    if (minY) { const yr = +(/^\d{4}/.test(m.lastRecovered || '') ? m.lastRecovered.slice(0, 4) : 0); if (!yr || yr < minY) continue; }
+    const p = mapRef.fwd(m.lon, m.lat); markPts.push({ m, x: p[0], y: -p[1] }); }
   if (state.rebase) { state.rebase = false; view.cx = 0; view.cy = 0; }
   if (state.needFit) { state.needFit = false; fitView(); } else { sizeMap(); applyView(); }
   updateMapInfo();
@@ -1002,10 +1015,23 @@ function drawLabels() {
   const avoid = [];
   if (px >= 32) {
     for (const i of V.near) {
-      let x = sx(i.c[0]); const y = sy(i.c[1]);
+      let x = sx(i.c[0]), y = sy(i.c[1]);
       if (x < -20 || y < -20 || x > W + 20 || y > H + 20 || inAttrib(x, y, W, H)) continue;
-      if (state.center && Math.hypot(x - W / 2, y - H / 2) < 40) x += 42;      // move the count aside from the crosshair
       const n = V.counts.get(i.s.key) || 0;
+      if (state.center && Math.hypot(x - W / 2, y - H / 2) < 40) {             // crosshair on top of the count: nudge it diagonally, staying inside its own section
+        const D1 = NUDGE, k = D1 / Math.SQRT2, hw = 6 + String(n).length * 4 + 2;
+        const inside = (px_, py_) => inPolys(view.cx + (px_ - W / 2) / view.s, -(view.cy + (py_ - H / 2) / view.s), i.pp);
+        let best = null, bd = -1;
+        for (const sgn of [1, -1]) {                                            // +1 = north-east, -1 = south-west
+          const cx_ = x + sgn * k, cy_ = y - sgn * k;
+          const pts_ = [[0, -22], [0, 18], [-hw, -22], [hw, -22], [-hw, 18], [hw, 18], [0, 0]];
+          if (!pts_.every(([a, b]) => inside(cx_ + a, cy_ + b))) continue;
+          let room = Infinity;                                                  // distance to the nearest section edge
+          for (const [a, b] of pts_) room = Math.min(room, distToPolys(view.cx + (cx_ + a - W / 2) / view.s, -(view.cy + (cy_ + b - H / 2) / view.s), i.pp));
+          if (room > bd) { bd = room; best = [cx_, cy_]; }
+        }
+        if (best) { x = best[0]; y = best[1]; }
+      }
       const t = document.createElementNS(NS, 'text');
       t.setAttribute('class', 'secNum'); t.setAttribute('x', x); t.setAttribute('y', y - (n && (i.in || i.inside) ? 13 : 0));
       t.textContent = i.s.sec; gLabels.appendChild(t);
@@ -1150,6 +1176,8 @@ svg.addEventListener('pointermove', e => {
   const p = pts.get(e.pointerId); if (!p) return;
   const r = svg.getBoundingClientRect();
   if (pts.size === 1) {
+    if (!gest.drag && Math.hypot(e.clientX - gest.x, e.clientY - gest.y) < 8) return;     // a steady-ish tap is not a drag
+    gest.drag = true;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     view.cx -= dx / view.s; view.cy -= dy / view.s;
     gest.moved += Math.abs(dx) + Math.abs(dy);
@@ -1164,7 +1192,7 @@ svg.addEventListener('pointermove', e => {
     const ns = Math.max(ZOOM.min, Math.min(ZOOM.max, view.s * (d0 ? d1 / d0 : 1)));
     const wx = view.cx + (m0.x - view.W / 2) / view.s, wy = view.cy + (m0.y - view.H / 2) / view.s;
     view.s = ns; view.cx = wx - (m1.x - view.W / 2) / ns; view.cy = wy - (m1.y - view.H / 2) / ns;
-    gest.moved += 20; void other;
+    gest.drag = true; gest.moved += 20; void other;
   }
   p.x = e.clientX; p.y = e.clientY;
   applyView();
@@ -1343,11 +1371,12 @@ function wire() {
   for (const k of ['glo', 'blm', 'sso']) $('ly' + k[0].toUpperCase() + k.slice(1)).onchange = e => {
     state[k] = e.target.checked; store('slh' + k[0].toUpperCase() + k.slice(1), state[k] ? '1' : '0'); state.shown = PAGE; refresh();
   };
+  $('ngsSinceR').oninput = e => { state.ngsMin = +e.target.value; store('slhNgsMin', String(state.ngsMin)); state.selMark = null; refresh(); };
   $('lyRoads').onchange = e => { state.roads = e.target.checked; store('slhRoads', state.roads ? '1' : '0'); applyBasemap(); };
   $('lyTown').onchange = e => { state.towns = e.target.checked; store('slhTown', state.towns ? '1' : '0'); refresh(); };
   $('lyCty').onchange = e => { state.cty = e.target.checked; store('slhCty', state.cty ? '1' : '0'); refresh(); };
   $('optCenter').onchange = e => { setCenterMode(e.target.checked); closeMenu(); };
-  $('miClose').onclick = () => { state.selected = null; renderMap(); };
+  $('miClose').onclick = () => { state.selected = null; state.selMark = null; renderMap(); };
   $('miList').onclick = () => { state.filters.sec = state.selected; state.shown = PAGE; refresh(); goList(); };
   new ResizeObserver(() => { sizeMap(); applyView(); }).observe($('mapWrap'));
   window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); }, { passive: true });
