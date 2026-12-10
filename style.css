@@ -298,3 +298,14 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 .ngsSince{margin:0 12px 8px 46px;font-size:14px}
 .ngsSince input{width:100%}
 .ngsSince .ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--mut)}
+#menu .panel{max-height:calc(100dvh - 70px);overflow-y:auto;overscroll-behavior:contain}
+#menu .panel .mrow small{font-size:12px}
+#menu .panel .mrow{padding:9px 12px}
+#menu .panel button{padding:12px}
+#gotoOv{z-index:12;display:flex;align-items:flex-end;justify-content:center}
+#gotoOv.hidden{display:none}
+#gotoSheet{background:#fff;width:min(520px,100%);display:flex;flex-direction:column;border-radius:16px 16px 0 0;padding:12px 12px calc(10px + env(safe-area-inset-bottom))}
+#gotoRow{display:flex;gap:8px;padding:4px}
+#gotoRow label{flex:1;min-width:0;font-size:13px;color:var(--mut);display:flex;flex-direction:column;gap:4px}
+#gotoRow select{font-size:17px;padding:10px 6px;border:1px solid var(--line);border-radius:10px;background:#fff;color:inherit;width:100%}
+#gotoMsg{margin:8px 4px 0}

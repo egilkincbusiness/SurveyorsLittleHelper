@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.17';
+const VERSION = 'SLH-v0.18';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -446,6 +446,51 @@ function onPosErr(e) {
     : 'Could not get your location yet. You can choose a spot on the map (menu).';
   refresh();
 }
+/* ---------- go to a typed section ---------- */
+function sectionPoint(sec) {                  // a point that is really inside the section outline
+  const [a, b, c, d] = sec.bbox;
+  const tries = [[(a + c) / 2, (b + d) / 2]];
+  for (let i = 1; i < 10; i++) for (let j = 1; j < 10; j++) tries.push([a + (c - a) * i / 10, b + (d - b) * j / 10]);
+  for (const [lon, lat] of tries) if (inPolys(lon, lat, sec.polys)) return [lat, lon];
+  return [(b + d) / 2, (a + c) / 2];
+}
+function gotoOptions() {
+  const tw = new Map();
+  for (const s of D.sections) { const k = s.twp; if (!tw.has(k)) tw.set(k, new Set()); tw.get(k).add(s.rge + s.dir); }
+  return tw;
+}
+function fillGoto(twp, rge, secN) {
+  const tw = gotoOptions();
+  const twps = [...tw.keys()].sort((a, b) => a - b);
+  if (!tw.has(twp)) twp = twps[0];
+  $('gTwp').innerHTML = twps.map(t => `<option value="${t}"${t === twp ? ' selected' : ''}>T${t}N</option>`).join('');
+  const sv = r => (r.slice(-1) === 'W' ? -1 : 1) * parseInt(r);
+  const rs = [...tw.get(twp)].sort((a, b) => sv(a) - sv(b));
+  if (!rs.includes(rge)) rge = rs[0];
+  $('gRge').innerHTML = rs.map(r => `<option value="${r}"${r === rge ? ' selected' : ''}>R${r}</option>`).join('');
+  $('gSec').innerHTML = Array.from({ length: 36 }, (_, i) => `<option value="${i + 1}"${i + 1 === secN ? ' selected' : ''}>Section ${i + 1}</option>`).join('');
+  $('gotoMsg').classList.add('hidden');
+}
+function openGoto() {
+  let last = null; try { last = JSON.parse(store('slhGoto') || 'null'); } catch (e) { last = null; }
+  const cur = V && V.current ? V.current.s : null;
+  const t = last ? last.t : cur ? cur.twp : 0, r = last ? last.r : cur ? cur.rge + cur.dir : '', n = last ? last.n : cur ? cur.sec : 1;
+  fillGoto(t, r, n); openUi('goto');
+}
+function doGoto() {
+  const t = +$('gTwp').value, rr = $('gRge').value, n = +$('gSec').value;
+  const rge = parseInt(rr), dir = rr.slice(-1);
+  const sec = D.byKey.get(keyOf(t, rge, dir, n));
+  store('slhGoto', JSON.stringify({ t, r: rr, n }));
+  if (!sec) { $('gotoMsg').textContent = "That section isn't on the map yet."; $('gotoMsg').classList.remove('hidden'); return; }
+  const [lat, lon] = sectionPoint(sec);
+  if (!unwind('menu')) unwind('goto');
+  stopGPS(); state.center = false; state.mode = 'manual'; state.pickMode = false;
+  state.loc = { lat, lon, acc: 0, source: 'entered' };
+  state.selected = null; state.selMark = null; state.shown = PAGE; state.rebase = true;
+  if (state.tab === 'list') goMap();
+  refresh();
+}
 function setManual(lat, lon) {
   stopGPS();
   state.center = false;
@@ -539,6 +584,7 @@ function renderHeader() {
   } else A.textContent = '';
   if (state.loc.source === 'gps') S.textContent = `GPS ±${Math.round(state.loc.acc * FT)} ft`;
   else if (state.loc.source === 'center') S.textContent = 'Map center (not your location)';
+  else if (state.loc.source === 'entered') S.textContent = 'Section you entered (not GPS)';
   else S.textContent = 'Spot you picked (not GPS)';
   if (!V.current) {
     let near = null;
@@ -1021,14 +1067,14 @@ function drawLabels() {
       if (state.center && Math.hypot(x - W / 2, y - H / 2) < 40) {             // crosshair on top of the count: nudge it diagonally, staying inside its own section
         const D1 = NUDGE, k = D1 / Math.SQRT2, hw = 6 + String(n).length * 4 + 2;
         const inside = (px_, py_) => inPolys(view.cx + (px_ - W / 2) / view.s, -(view.cy + (py_ - H / 2) / view.s), i.pp);
-        let best = null, bd = -1;
+        let best = null, bd = -1; i.nudged = 0;
         for (const sgn of [1, -1]) {                                            // +1 = north-east, -1 = south-west
           const cx_ = x + sgn * k, cy_ = y - sgn * k;
           const pts_ = [[0, -22], [0, 18], [-hw, -22], [hw, -22], [-hw, 18], [hw, 18], [0, 0]];
           if (!pts_.every(([a, b]) => inside(cx_ + a, cy_ + b))) continue;
-          let room = Infinity;                                                  // distance to the nearest section edge
-          for (const [a, b] of pts_) room = Math.min(room, distToPolys(view.cx + (cx_ + a - W / 2) / view.s, -(view.cy + (cy_ + b - H / 2) / view.s), i.pp));
-          if (room > bd) { bd = room; best = [cx_, cy_]; }
+          const away = Math.hypot(cx_ - W / 2, cy_ - H / 2);                    // farther from the crosshair wins; a tie alternates by section number
+          const score = away + ((i.s.sec % 2 ? sgn : -sgn) * 0.01);
+          if (score > bd) { bd = score; best = [cx_, cy_]; i.nudged = sgn; }
         }
         if (best) { x = best[0]; y = best[1]; }
       }
@@ -1045,17 +1091,21 @@ function drawLabels() {
         gLabels.appendChild(g);
       }
     }
-  } else if (px >= 14) {
+  } else if (px >= 16) {                    // too small for circles: section numbers stay (crosshair or not), a plain count goes under them when there is room
     for (const i of V.near) {
-      const n = V.counts.get(i.s.key) || 0;
-      if (!n || !(i.in || i.inside)) continue;
-      let x = sx(i.c[0]); const y = sy(i.c[1]);
+      const x = sx(i.c[0]), y = sy(i.c[1]);
       if (x < -20 || y < -20 || x > W + 20 || y > H + 20 || inAttrib(x, y, W, H)) continue;
-      if (state.center && Math.hypot(x - W / 2, y - H / 2) < 40) x += 42;
+      const n = V.counts.get(i.s.key) || 0;
+      const withN = px >= 24 && n && (i.in || i.inside) && Math.hypot(x - W / 2, y - H / 2) > 24;
       const t = document.createElementNS(NS, 'text');
-      t.setAttribute('class', 'secNum'); t.setAttribute('x', x); t.setAttribute('y', y); t.textContent = n;
-      t.style.fontWeight = '700'; t.style.fill = '#143325'; gLabels.appendChild(t);
-      avoid.push({ x, y, w: 20, h: 16 });
+      t.setAttribute('class', 'secNum'); t.setAttribute('x', x); t.setAttribute('y', withN ? y - 5 : y); t.textContent = i.s.sec; t.style.fontSize = px < 24 ? '10px' : '11px'; gLabels.appendChild(t);
+      avoid.push({ x, y: withN ? y - 5 : y, w: 22, h: 14 });
+      if (withN) {
+        const c = document.createElementNS(NS, 'text');
+        c.setAttribute('class', 'secNum'); c.setAttribute('x', x); c.setAttribute('y', y + 9); c.textContent = n;
+        c.style.fontWeight = '700'; c.style.fill = '#143325'; gLabels.appendChild(c);
+        avoid.push({ x, y: y + 9, w: 20, h: 14 });
+      }
     }
   }
   const townPlaced = [];                  // town names: biggest first, never overlapping, about 12 at most (drawn last, so roads give way)
@@ -1256,6 +1306,7 @@ function closeUi(name) {
   else if (name === 'layers') $('layersOv').classList.add('hidden');
   else if (name === 'about') $('disclaimer').classList.add('hidden');
   else if (name === 'pick') $('pickOv').classList.add('hidden');
+  else if (name === 'goto') $('gotoOv').classList.add('hidden');
 }
 window.addEventListener('popstate', e => {
   const d = (e.state && e.state.slh) || 0;
@@ -1274,6 +1325,7 @@ function openUi(name) {
   if (name === 'menu') $('menu').classList.remove('hidden');
   else if (name === 'layers') $('layersOv').classList.remove('hidden');
   else if (name === 'pick') $('pickOv').classList.remove('hidden');
+  else if (name === 'goto') $('gotoOv').classList.remove('hidden');
   pushUi(name);
 }
 function showTab(t) {
@@ -1304,6 +1356,11 @@ function wire() {
     else pushUi('about');
     showDisclaimer(false);
   };
+  $('mGoto').onclick = () => { openGoto(); };
+  $('gotoClose').onclick = () => unwind('goto');
+  $('gotoOv').onclick = e => { if (e.target === $('gotoOv')) unwind('goto'); };
+  $('gTwp').onchange = () => fillGoto(+$('gTwp').value, $('gRge').value, +$('gSec').value);
+  $('gotoGo').onclick = doGoto;
   $('mPick').onclick = () => { state.pickMode = true; showTab('map'); renderMap(); if (!unwind('list')) unwind('menu'); };
   $('mGps').onclick = () => { state.loc = null; startGPS(); refresh(); if (!unwind('list')) unwind('menu'); };
   $('pickCancel').onclick = () => { state.pickMode = false; renderMap(); };
