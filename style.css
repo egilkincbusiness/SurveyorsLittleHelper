@@ -288,3 +288,5 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 #map.sat .roadCase.rt2,#map.sat .roadCase.rt3,#map.sat .roadCase.rt4{stroke:#ff9d42}
 #map.sat .roadLine.rt2,#map.sat .roadLine.rt3{stroke:#fff}
 #map.road .rt3,#map.road .rt4,#map.road .rt5{display:none!important}     /* the Map picture already shows streets and minor roads */
+.lhead{margin:12px 2px 2px;font-weight:700;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut)}
+.card.plat{border-left:4px solid #8a6d3b}

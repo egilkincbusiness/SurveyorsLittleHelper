@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.15';
+const VERSION = 'SLH-v0.16';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -28,6 +28,9 @@ const state = {
   center: false,        // search from map center instead of GPS
   basemap: ['sections', 'map', 'sat'].includes(store('slhBase2')) ? store('slhBase2') : 'map',
   ngs: store('slhNgs') === '1',
+  glo: store('slhGlo') !== '0',          // GLO plats (original survey plats, 1800s)
+  blm: store('slhBlm') !== '0',          // BLM resurvey plats
+  sso: store('slhSso') !== '0',          // State Surveyor's Office surveys, notes and resurveys
   townSv: store('slhTownSv') === '1',    // include surveys filed by town (no section)
   names: store('slhNames') === '1',      // show surveyor last names
   roads: store('slhRoads') !== '0',        // road lines and big road names
@@ -35,7 +38,7 @@ const state = {
   cty: store('slhCty') !== '0',          // county lines, labels and neighbor tint
   selMark: null,
 };
-const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null, townSv: new Map(), yMin: 1995, yMax: 2026 };
+const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null, townSv: new Map(), platBySec: new Map(), nPlats: 0, yMin: 1995, yMax: 2026 };
 let V = null;           // last computed view
 let watchId = null;
 
@@ -114,7 +117,7 @@ function distToPolys(x, y, pp) {
 /* ---------- data ---------- */
 async function loadData() {
   const get = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-  const [sec, sur, ros, twp, cty, sts, plc, cit, rds] = await Promise.all([
+  const [sec, sur, ros, twp, cty, sts, plc, cit, rds, plt] = await Promise.all([
     get('data/sections_all.json'), get('data/surveys_all.json'),
     get('data/surveyors.json').catch(() => ({})),
     get('data/townships.json').catch(() => null),
@@ -123,6 +126,7 @@ async function loadData() {
     get('data/places.json').catch(() => null),      // optional: incorporated places (towns)
     get('data/cities.json').catch(() => null),      // optional: surveys filed by town and subdivision
     get('data/roads.json').catch(() => null),       // optional: roads (Census TIGER) in four levels
+    get('data/plats.json').catch(() => null),       // optional: GLO plats, BLM plats, SSO surveys and notes
   ]);
   D.roster = ros || {};
   D.roads = ((rds && rds.roads) || []).map(r => {
@@ -183,6 +187,7 @@ async function loadData() {
       D.bySec.get(k).push(sv);
     }
   }
+  buildPlats(plt);
   const title = t => t.toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\bMc([a-z])/g, (m, c) => 'Mc' + c.toUpperCase());
   for (const r of (cit && cit.surveys) || []) {
     const a = r.id.split('-')[0];
@@ -196,6 +201,48 @@ async function loadData() {
   if (yrs.length) { D.yMin = Math.min(...yrs); D.yMax = Math.max(...yrs); }
   D.meta = { collected: sur.generatedAt, nSections: D.sections.length, nSurveys: D.surveys.length, unmapped: missing.size };
 }
+
+/* ---------- plats: GLO and BLM plats cover a whole township, SSO surveys name their sections ---------- */
+function rangeText(a) {
+  const out = []; let i = 0;
+  while (i < a.length) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; out.push(j > i + 1 ? `${a[i]}-${a[j]}` : a.slice(i, j + 1).join(', ')); i = j + 1; }
+  return out.join(', ');
+}
+function buildPlats(plt) {
+  if (!plt) return;
+  const base = plt.base || '';
+  const url = u => u ? base + u : '';
+  const secKeys = (t, r, d, list) => (list || Array.from({ length: 36 }, (_, i) => i + 1)).map(n => keyOf(t, r, d, n)).filter(k => D.byKey.has(k));
+  const add = p => {
+    p.keys = [...new Set(p.keys)]; if (!p.keys.length) return;
+    p.locations = []; p.ls = ''; p.sub = ''; D.nPlats++;
+    for (const k of p.keys) { if (!D.platBySec.has(k)) D.platBySec.set(k, []); D.platBySec.get(k).push(p); }
+  };
+  const twText = list => { const seen = []; for (const [t, r, d] of list) { const x = trLabel(t, r, d); if (!seen.includes(x)) seen.push(x); } return seen.join(', '); };
+  const per = new Map();
+  for (const g of plt.glo || []) { const k = `${g.t}-${g.r}-${g.d}`; per.set(k, (per.get(k) || 0) + 1); }
+  const seenG = new Map();
+  (plt.glo || []).forEach((g, i) => {
+    const k = `${g.t}-${g.r}-${g.d}`, n = per.get(k), j = (seenG.get(k) || 0) + 1; seenG.set(k, j);
+    add({ plat: 'glo', id: 'glo' + i, date: '', title: 'GLO plat' + (n > 1 ? ` (${j} of ${n})` : ''), where: `Whole township · ${trLabel(g.t, g.r, g.d)}`,
+      keys: secKeys(g.t, g.r, g.d), rank: 3,
+      sheets: [{ label: 'Color', pdf: url(g.c), thumb: url(g.th) }, { label: 'Black & white', pdf: url(g.bw) }, { label: 'Patent plat', pdf: url(g.p) }] });
+  });
+  (plt.blm || []).forEach((b, i) => {
+    add({ plat: 'blm', id: 'blm' + i, date: '', title: 'BLM resurvey plat', where: `Whole township · ${twText(b.tw)}`, rank: 2,
+      keys: b.tw.flatMap(([t, r, d]) => secKeys(t, r, d)), sheets: [{ label: 'Plat', pdf: url(b.pdf), thumb: url(b.th) }] });
+  });
+  (plt.sso || []).forEach((x, i) => {
+    const title = x.pdf.startsWith('apps/') ? `SSO survey${x.app ? ' #' + x.app : ''}` : x.pdf.startsWith('blmnotes/') ? 'BLM survey notes'
+      : x.pdf.startsWith('usresurveys/') ? `US resurvey${x.book ? ' book ' + x.book : ''}${x.page ? ' p.' + x.page : ''}` : 'SSO record';
+    const desc = x.desc && !/^T[\d,]+N/.test(x.desc) ? x.desc : '';
+    add({ plat: 'sso', id: 'sso' + i, date: x.date || '', title, desc, rank: x.date ? 0 : 1,
+      where: `Sec ${rangeText(x.s)} · ${twText(x.tw)}`,
+      keys: x.tw.flatMap(([t, r, d]) => secKeys(t, r, d, x.s)), sheets: [{ label: 'Open', pdf: url(x.pdf), thumb: url(x.th) }] });
+  });
+}
+const platsOk = f => !f.ls.size && !f.sub.size;         // a surveyor or subdivision filter hides plats; the year slider never touches them
+const secPlats = (key, f) => platsOk(f) ? (D.platBySec.get(key) || []).filter(p => state[p.plat]) : [];
 
 function nearCounty(lon, lat, maxMi) {           // sections just outside a simplified outline still belong to it
   const k = Math.cos(lat * Math.PI / 180);
@@ -319,6 +366,11 @@ function compute() {
     const d = cand.get(sv);
     if (d === undefined || i.dist < d) cand.set(sv, i.dist);
   }
+  const pcand = new Map();
+  for (const i of included) for (const p of secPlats(i.s.key, f)) {
+    const d = pcand.get(p);
+    if (d === undefined || i.dist < d) pcand.set(p, i.dist);
+  }
   const tcand = new Map();
   for (const ti of townIn) for (const sv of D.townSv.get(ti.t.name)) tcand.set(sv, ti);
   // surveyor choices (ignore the surveyor filter itself, respect the other filters)
@@ -337,12 +389,17 @@ function compute() {
     for (const [sv, d] of cand) if (passes(sv, f)) results.push({ sv, dist: d });
     for (const [sv, ti] of tcand) if (passes(sv, f)) results.push({ sv, dist: ti.dist, town: ti.t.name, hereTown: ti.inside });
   }
+  const byDate0 = (a, b) => (b.sv.date || '').localeCompare(a.sv.date || '') || (b.sv.id || '').localeCompare(a.sv.id || '');
+  results.sort(state.sort === 'new' ? byDate0 : (a, b) => (a.dist - b.dist) || byDate0(a, b));
+  const plats = [];
+  if (f.sec) { const si = infoByKey.get(f.sec); for (const p of secPlats(f.sec, f)) plats.push({ sv: p, plat: true, dist: pcand.has(p) ? pcand.get(p) : (si ? si.dist : Infinity) }); }
+  else for (const [p, d] of pcand) plats.push({ sv: p, plat: true, dist: d });
+  plats.sort((a, b) => (a.sv.rank - b.sv.rank) || (b.sv.date || '').localeCompare(a.sv.date || '') || (a.dist - b.dist) || a.sv.id.localeCompare(b.sv.id));
+  results = results.concat(plats);
   for (const r of results) r.here = r.town ? r.hereTown : (!!curKey && r.sv.keys.includes(curKey));
-  const byDate = (a, b) => (b.sv.date || '').localeCompare(a.sv.date || '') || (b.sv.id || '').localeCompare(a.sv.id || '');
-  results.sort(state.sort === 'new' ? byDate : (a, b) => (a.dist - b.dist) || byDate(a, b));
 
   const counts = new Map();
-  for (const i of near) counts.set(i.s.key, (D.bySec.get(i.s.key) || []).filter(sv => passes(sv, f)).length);
+  for (const i of near) counts.set(i.s.key, (D.bySec.get(i.s.key) || []).filter(sv => passes(sv, f)).length + secPlats(i.s.key, f).length);
 
   const own = hasLoc ? (countyAt(ref.lon, ref.lat) || (current && current.s.county) || null) : null;
   const subPresent = new Set(); for (const sv of tcand.keys()) if (sv.sub) subPresent.add(sv.sub);
@@ -552,6 +609,14 @@ function sectionsText(sv) {
 }
 function cardInner(r) {
   const sv = r.sv, n = sv.sheets.length;
+  if (sv.plat) {
+    const th = sv.sheets[0].thumb ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(sv.sheets[0].thumb)}" onerror="this.style.visibility='hidden'">` : '<div class="thumb"></div>';
+    const where = r.here ? '<span class="badge">Your section</span>' : (isFinite(r.dist) ? `<span>${fmtDist(r.dist)} away</span>` : '');
+    return `${th}<div class="cbody">
+      <div class="crow"><span class="cdate">${esc(sv.title)}</span><span class="cls">${sv.date ? fmtDate(sv.date) : ''}</span></div>
+      <div class="csec">${sv.desc ? esc(sv.desc) + '<br>' : ''}${esc(sv.where)}</div>
+      <div class="cmeta">${where}<span>${n > 1 ? n + ' versions' : 'PDF'}</span></div></div>`;
+  }
   const th = sv.sheets[0].thumb
     ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(sv.sheets[0].thumb)}" onerror="this.style.visibility='hidden'">`
     : '<div class="thumb"></div>';
@@ -572,7 +637,8 @@ function renderList() {
     $('moreBtn').classList.add('hidden'); return;
   }
   const inHere = V.results.filter(r => r.here).length;
-  $('summary').textContent = `${total} survey${total === 1 ? '' : 's'} · ${radiusText(state.radiusIdx).toLowerCase()}` +
+  const nPl = V.results.filter(r => r.plat).length;
+  $('summary').textContent = `${total - nPl} survey${total - nPl === 1 ? '' : 's'}${nPl ? ` + ${nPl} plat${nPl === 1 ? '' : 's'}` : ''} · ${radiusText(state.radiusIdx).toLowerCase()}` +
     (state.radiusIdx > 0 && inHere ? ` · ${inHere} in your ${V.results.some(r => r.here && r.town) && !V.results.some(r => r.here && !r.town) ? 'town' : 'section'}` : '');
   if (!total) {
     let why = 'No surveys match.';
@@ -584,11 +650,13 @@ function renderList() {
   const shown = V.results.slice(0, state.shown);
   ul.innerHTML = shown.map((r, i) => {
     const sv = r.sv;
+    const head = r.plat && (i === 0 || !shown[i - 1].plat) ? '<li class="lhead">Plats and older records</li>' : '';
+    const cc = r.plat ? 'card plat' : 'card';
     if (sv.sheets.length === 1)
-      return `<li><a class="card" href="${esc(sv.sheets[0].pdf)}" target="_blank" rel="noopener noreferrer">${cardInner(r)}</a></li>`;
-    return `<li><button class="card" data-multi="${i}">${cardInner(r)}</button>
+      return `${head}<li><a class="${cc}" href="${esc(sv.sheets[0].pdf)}" target="_blank" rel="noopener noreferrer">${cardInner(r)}</a></li>`;
+    return `${head}<li><button class="${cc}" data-multi="${i}">${cardInner(r)}</button>
       <div class="sheets hidden" id="sh${i}">${sv.sheets.map(s =>
-        `<a href="${esc(s.pdf)}" target="_blank" rel="noopener noreferrer">Sheet ${esc(s.page || '?')}</a>`).join('')}</div></li>`;
+        `<a href="${esc(s.pdf)}" target="_blank" rel="noopener noreferrer">${s.label ? esc(s.label) : 'Sheet ' + esc(s.page || '?')}</a>`).join('')}</div></li>`;
   }).join('');
   $('moreBtn').classList.toggle('hidden', total <= shown.length);
   $('moreBtn').textContent = `Show more (${total - shown.length} left)`;
@@ -598,6 +666,7 @@ function renderMenu() {
   $('mPick').classList.toggle('hidden', state.center);
   $('optCenter').checked = state.center;
   $('lyNgs').checked = state.ngs;
+  for (const k of ['glo', 'blm', 'sso']) $('ly' + k[0].toUpperCase() + k.slice(1)).checked = state[k];
   $('lyCty').checked = state.cty;
   $('lyTown').checked = state.towns;
   $('lyRoads').checked = state.roads;
@@ -1061,9 +1130,10 @@ function updateMapInfo() {
   }
   const s = state.selected && D.byKey.get(state.selected);
   if (!s) { box.classList.add('hidden'); return; }
-  const n = V.counts.get(s.key) !== undefined ? V.counts.get(s.key) : (D.bySec.get(s.key) || []).filter(sv => passes(sv, state.filters)).length;
+  const np = secPlats(s.key, state.filters).length;
+  const n = (V.counts.get(s.key) !== undefined ? V.counts.get(s.key) : (D.bySec.get(s.key) || []).filter(sv => passes(sv, state.filters)).length + np) - np;
   $('miTitle').textContent = `Section ${s.sec} · ${trLabel(s.twp, s.rge, s.dir)}`;
-  $('miCount').textContent = `${n} survey${n === 1 ? '' : 's'} list this section`;
+  $('miCount').textContent = `${n} survey${n === 1 ? '' : 's'}${np ? ` + ${np} plat${np === 1 ? '' : 's'}` : ''} list this section`;
   box.classList.remove('hidden');
 }
 
@@ -1269,6 +1339,9 @@ function wire() {
   $('lyNgs').onchange = e => {
     state.ngs = e.target.checked; store('slhNgs', state.ngs ? '1' : '0');
     state.selMark = null; if (state.ngs) loadNgs(); refresh();
+  };
+  for (const k of ['glo', 'blm', 'sso']) $('ly' + k[0].toUpperCase() + k.slice(1)).onchange = e => {
+    state[k] = e.target.checked; store('slh' + k[0].toUpperCase() + k.slice(1), state[k] ? '1' : '0'); state.shown = PAGE; refresh();
   };
   $('lyRoads').onchange = e => { state.roads = e.target.checked; store('slhRoads', state.roads ? '1' : '0'); applyBasemap(); };
   $('lyTown').onchange = e => { state.towns = e.target.checked; store('slhTown', state.towns ? '1' : '0'); refresh(); };

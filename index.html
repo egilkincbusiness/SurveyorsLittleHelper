@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.15">
+<link rel="stylesheet" href="style.css?v=0.16">
 </head>
 <body>
 
@@ -47,6 +47,9 @@
           <label class="mrow"><input type="checkbox" id="lyRoads"><span>Roads<small>Highway numbers and road names, larger</small></span></label>
           <label class="mrow"><input type="checkbox" id="lyTown"><span>Towns<small>Shading, outlines and names</small></span></label>
           <label class="mrow"><input type="checkbox" id="lyCty"><span>County &amp; state lines</span></label>
+          <label class="mrow"><input type="checkbox" id="lyGlo"><span>GLO plats<small>Original 1800s survey plats, whole township</small></span></label>
+          <label class="mrow"><input type="checkbox" id="lyBlm"><span>BLM plats<small>BLM resurvey plats, whole township</small></span></label>
+          <label class="mrow"><input type="checkbox" id="lySso"><span>SSO plats<small>State Surveyor's Office surveys and BLM notes, by section</small></span></label>
           <label class="mrow"><input type="checkbox" id="lyNgs"><span>NGS monuments</span></label>
           <div id="ngsNote" class="note hidden"></div>
           <label class="mrow dis"><input type="checkbox" disabled><span>BLM corners <small>coming soon</small></span></label>
@@ -148,6 +151,7 @@
       <li>Section outlines come from state mapping data and are approximate. Phone GPS can be off by many feet.</li>
       <li>The list may be incomplete or out of date, and a survey can be placed in the wrong section. Always check the official repository and the original records.</li>
       <li>Surveys filed by town and subdivision carry no section, so they appear only through the town (see Settings), and a survey with neither may not appear at all.</li>
+      <li>GLO, BLM and State Surveyor's Office plats come from the state's plat pages. Township-wide plats are listed for every section in the township, and a record that names several townships is applied to each one, so a plat may be listed for a section it does not actually cover. Open the PDF to check.</li>
       <li>Monument (NGS) positions come from federal records and may be out of date. A mark may be disturbed or destroyed. Never rely on one without finding and checking it.</li>
       <li>Survey images belong to the state repository and open from the state's website.</li>
     </ul>
@@ -157,6 +161,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.15"></script>
+<script src="app.js?v=0.16"></script>
 </body>
 </html>
