@@ -321,3 +321,5 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 #menu .panel .primary{width:auto;margin:8px 8px 6px auto;padding:11px 28px;text-align:center;font-size:17px;background:var(--g);color:#fff;border-radius:10px;align-self:flex-end}
 #menu .panel .mheadBtn{border-top:1px solid var(--line);margin-top:4px;border-radius:0;padding:14px 12px;font-size:12px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--mut)}
 #menu .panel>*{flex-shrink:0}
+.townHere{fill:rgba(236,150,30,.30);stroke:none;fill-rule:evenodd;pointer-events:none}
+#map.sat .townHere{fill:rgba(255,190,70,.30)}

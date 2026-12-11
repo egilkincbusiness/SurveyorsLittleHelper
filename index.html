@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.19">
+<link rel="stylesheet" href="style.css?v=0.20">
 </head>
 <body>
 
@@ -134,7 +134,8 @@
     <div id="ngsSince" class="ngsSince hidden"><div id="ngsSinceT"></div><input type="range" id="ngsSinceR" min="0" max="6" step="1"><div class="ticks"><span>Any</span><span>1960</span><span>1980</span><span>1990</span><span>2000</span><span>2010</span><span>2020</span></div></div>
     <div id="ngsNote" class="note hidden"></div>
     <div class="mhead">Include In Surveys</div>
-    <label class="mrow"><input type="checkbox" id="optTownSv"><span>Town Surveys<small>Off: only the town you are in.</small></span></label>
+    <label class="mrow"><input type="checkbox" id="optTownSv"><span>Include Towns within Search Radius</span></label>
+    <label class="mrow"><input type="checkbox" id="optSecInTown"><span>Include Section while inside a Town</span></label>
     <label class="mrow"><input type="checkbox" id="lyGlo"><span>GLO Plats<small>Original 1800s plats</small></span></label>
     <label class="mrow"><input type="checkbox" id="lyBlm"><span>BLM Plats<small>BLM resurvey plats</small></span></label>
     <label class="mrow"><input type="checkbox" id="lySso"><span>SSO Plats<small>State office surveys and notes</small></span></label>
@@ -174,6 +175,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.19"></script>
+<script src="app.js?v=0.20"></script>
 </body>
 </html>
