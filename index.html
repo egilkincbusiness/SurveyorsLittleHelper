@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.18">
+<link rel="stylesheet" href="style.css?v=0.19">
 </head>
 <body>
 
@@ -110,44 +110,41 @@
 
 <div id="menu" class="overlay hidden">
   <div class="panel" role="menu">
-    <div class="mhead">Search settings</div>
-    <button id="mGoto" role="menuitem">Go to a section…</button>
-    <button id="mPick" role="menuitem">Choose a spot on the map</button>
-    <button id="mGps" role="menuitem" class="hidden">Use my GPS again</button>
-    <label class="mrow"><input type="checkbox" id="optCenter"><span>Search from map center<small>Follows the crosshair, not your GPS.</small></span></label>
-    <label class="mrow"><input type="checkbox" id="optTownSv"><span>Include town surveys<small>Off: only the town you are in.</small></span></label>
-    <div class="mhead">Show on map</div>
-    <label class="mrow"><input type="checkbox" id="lyRoads"><span>Roads</span></label>
-    <label class="mrow"><input type="checkbox" id="lyTown"><span>Towns</span></label>
-    <label class="mrow"><input type="checkbox" id="lyCty"><span>County &amp; state lines</span></label>
-    <label class="mrow"><input type="checkbox" id="lyGlo"><span>GLO plats<small>Original 1800s plats</small></span></label>
-    <label class="mrow"><input type="checkbox" id="lyBlm"><span>BLM plats<small>BLM resurvey plats</small></span></label>
-    <label class="mrow"><input type="checkbox" id="lySso"><span>SSO plats<small>State office surveys and notes</small></span></label>
-    <label class="mrow"><input type="checkbox" id="lyNgs"><span>NGS monuments</span></label>
-    <div id="ngsSince" class="ngsSince hidden"><div id="ngsSinceT"></div><input type="range" id="ngsSinceR" min="0" max="6" step="1"><div class="ticks"><span>Any</span><span>1960</span><span>1980</span><span>1990</span><span>2000</span><span>2010</span><span>2020</span></div></div>
-    <div id="ngsNote" class="note hidden"></div>
-    <div class="mhead">Display</div>
-    <label class="mrow"><input type="checkbox" id="optNames"><span>Show surveyor names<small>Adds the last name to the license number.</small></span></label>
-    <div class="mhead"></div>
-    <button id="mAbout" role="menuitem">About &amp; disclaimer</button>
-    <div id="dataInfo"></div>
-  </div>
-</div>
-
-<div id="toast" class="hidden"></div>
-
-<div id="gotoOv" class="overlay hidden">
-  <div id="gotoSheet" role="dialog" aria-label="Go to a section">
-    <div id="pickHead"><b>Go to a section</b><button id="gotoClose" aria-label="Close">✕</button></div>
+    <div class="mhead">Search Settings</div>
+    <div class="slabel">Search from:</div>
+    <div id="srcSeg" role="radiogroup" aria-label="Search from">
+      <button type="button" data-src="gps" role="radio">GPS</button>
+      <button type="button" data-src="center" role="radio">Map Center</button>
+      <button type="button" data-src="tap" role="radio">Tapped Location</button>
+    </div>
+    <div id="gpsNote" class="note hidden"></div>
+    <div class="slabel">Go to a Section…</div>
     <div id="gotoRow">
       <label>Section<select id="gSec"></select></label>
       <label>Township<select id="gTwp"></select></label>
       <label>Range<select id="gRge"></select></label>
     </div>
     <div id="gotoMsg" class="note hidden"></div>
-    <div id="pickFoot"><button id="gotoGo" class="primary">Go</button></div>
+    <button type="button" id="gotoGo" class="primary">Go</button>
+    <div class="mhead">Show On Map</div>
+    <label class="mrow"><input type="checkbox" id="lyTown"><span>Towns</span></label>
+    <label class="mrow"><input type="checkbox" id="lyRoads"><span>Roads</span></label>
+    <label class="mrow"><input type="checkbox" id="lyCty"><span>County &amp; State Lines</span></label>
+    <label class="mrow"><input type="checkbox" id="lyNgs"><span>NGS Monuments</span></label>
+    <div id="ngsSince" class="ngsSince hidden"><div id="ngsSinceT"></div><input type="range" id="ngsSinceR" min="0" max="6" step="1"><div class="ticks"><span>Any</span><span>1960</span><span>1980</span><span>1990</span><span>2000</span><span>2010</span><span>2020</span></div></div>
+    <div id="ngsNote" class="note hidden"></div>
+    <div class="mhead">Include In Surveys</div>
+    <label class="mrow"><input type="checkbox" id="optTownSv"><span>Town Surveys<small>Off: only the town you are in.</small></span></label>
+    <label class="mrow"><input type="checkbox" id="lyGlo"><span>GLO Plats<small>Original 1800s plats</small></span></label>
+    <label class="mrow"><input type="checkbox" id="lyBlm"><span>BLM Plats<small>BLM resurvey plats</small></span></label>
+    <label class="mrow"><input type="checkbox" id="lySso"><span>SSO Plats<small>State office surveys and notes</small></span></label>
+    <label class="mrow"><input type="checkbox" id="optNames"><span>Show Surveyor Names<small>Adds the last name to the license number.</small></span></label>
+    <button id="mAbout" role="menuitem" class="mheadBtn">About &amp; Disclaimer</button>
+    <div id="dataInfo"></div>
   </div>
 </div>
+
+<div id="toast" class="hidden"></div>
 
 <div id="pickOv" class="overlay hidden">
   <div id="pickSheet" role="dialog" aria-label="Choose">
@@ -177,6 +174,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.18"></script>
+<script src="app.js?v=0.19"></script>
 </body>
 </html>

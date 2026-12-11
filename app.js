@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.18';
+const VERSION = 'SLH-v0.19';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -40,6 +40,7 @@ const state = {
   towns: store('slhTown') !== '0',        // town shading, outlines and names
   cty: store('slhCty') !== '0',          // county lines, labels and neighbor tint
   selMark: null,
+  gpsBlocked: false,    // location permission turned off for this site/app
 };
 const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null, townSv: new Map(), platBySec: new Map(), nPlats: 0, yMin: 1995, yMax: 2026 };
 let V = null;           // last computed view
@@ -428,6 +429,7 @@ function stopWatchOnly() { stopGPS(); }
 function onPos(p) {
   const n = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, source: 'gps' };
   state.gps = n;
+  if (state.gpsBlocked) { state.gpsBlocked = false; if (state.ready) renderMenu(); }
   if (state.mode === 'center') { state.gpsMsg = ''; if (state.ready) renderMap(); return; }
   if (state.mode !== 'gps') return;
   const o = state.loc;
@@ -439,10 +441,12 @@ function onPos(p) {
   state.gpsMsg = '';
   if (move) { state.loc = n; state.needFit = true; refresh(); }
 }
+const GPS_OFF = 'GPS Location Permissions is turned off. Allow it for this site/app, or choose a different option.';
 function onPosErr(e) {
+  if (e.code === 1) { state.gpsBlocked = true; if (state.ready) renderMenu(); }
   if (state.loc || state.mode === 'center') return;
   state.gpsMsg = e.code === 1
-    ? 'Location is blocked. Allow it for this site, or choose a spot on the map (menu).'
+    ? GPS_OFF
     : 'Could not get your location yet. You can choose a spot on the map (menu).';
   refresh();
 }
@@ -468,14 +472,13 @@ function fillGoto(twp, rge, secN) {
   const rs = [...tw.get(twp)].sort((a, b) => sv(a) - sv(b));
   if (!rs.includes(rge)) rge = rs[0];
   $('gRge').innerHTML = rs.map(r => `<option value="${r}"${r === rge ? ' selected' : ''}>R${r}</option>`).join('');
-  $('gSec').innerHTML = Array.from({ length: 36 }, (_, i) => `<option value="${i + 1}"${i + 1 === secN ? ' selected' : ''}>Section ${i + 1}</option>`).join('');
+  $('gSec').innerHTML = Array.from({ length: 36 }, (_, i) => `<option value="${i + 1}"${i + 1 === secN ? ' selected' : ''}>${i + 1}</option>`).join('');
   $('gotoMsg').classList.add('hidden');
 }
-function openGoto() {
+function syncGoto() {                         // fill the menu's section boxes: last one used, else the section you are in
   let last = null; try { last = JSON.parse(store('slhGoto') || 'null'); } catch (e) { last = null; }
   const cur = V && V.current ? V.current.s : null;
-  const t = last ? last.t : cur ? cur.twp : 0, r = last ? last.r : cur ? cur.rge + cur.dir : '', n = last ? last.n : cur ? cur.sec : 1;
-  fillGoto(t, r, n); openUi('goto');
+  fillGoto(last ? last.t : cur ? cur.twp : 0, last ? last.r : cur ? cur.rge + cur.dir : '', last ? last.n : cur ? cur.sec : 1);
 }
 function doGoto() {
   const t = +$('gTwp').value, rr = $('gRge').value, n = +$('gSec').value;
@@ -484,7 +487,7 @@ function doGoto() {
   store('slhGoto', JSON.stringify({ t, r: rr, n }));
   if (!sec) { $('gotoMsg').textContent = "That section isn't on the map yet."; $('gotoMsg').classList.remove('hidden'); return; }
   const [lat, lon] = sectionPoint(sec);
-  if (!unwind('menu')) unwind('goto');
+  unwind('menu');
   stopGPS(); state.center = false; state.mode = 'manual'; state.pickMode = false;
   state.loc = { lat, lon, acc: 0, source: 'entered' };
   state.selected = null; state.selMark = null; state.shown = PAGE; state.rebase = true;
@@ -499,6 +502,33 @@ function setManual(lat, lon) {
   state.pickMode = false;
   state.needFit = true;
   refresh();
+}
+
+/* ---------- Search from: GPS / Map Center / Tapped Location ---------- */
+const curSrc = () => state.center ? 'center' : state.mode === 'gps' ? 'gps' : 'tap';
+function chooseSrc(src) {
+  if (src === 'gps') {
+    if (state.gpsBlocked) { $('gpsNote').textContent = GPS_OFF + ' Website in Chrome: tap the ⓘ or lock icon by the address, then Permissions, then Location, then Allow. Installed app: press and hold the app icon, tap App info, then Permissions, then Location.'; $('gpsNote').classList.remove('hidden'); return; }
+    $('gpsNote').classList.add('hidden');
+    if (curSrc() === 'gps') { closeMenu(); return; }
+    state.center = false; state.pickMode = false;
+    state.loc = state.gps ? Object.assign({}, state.gps) : null;
+    state.selected = null; state.selMark = null; state.shown = PAGE; state.needFit = true;
+    startGPS(); refresh(); closeMenu();
+  } else if (src === 'center') {
+    if (curSrc() !== 'center') setCenterMode(true);
+    closeMenu();
+  } else {                                      // tapped location: wait for a tap on the map; Cancel keeps what you had
+    state.pickMode = true; showTab('map'); renderMap(); if (!unwind('list')) unwind('menu');
+  }
+}
+function watchPermission() {
+  try {
+    navigator.permissions.query({ name: 'geolocation' }).then(p => {
+      const f = () => { state.gpsBlocked = p.state === 'denied'; if (state.ready) renderMenu(); };
+      f(); p.onchange = f;
+    }).catch(() => {});
+  } catch (e) { /* no permission API: the error code does the work */ }
 }
 
 /* search from map center */
@@ -716,9 +746,11 @@ function renderList() {
   $('moreBtn').textContent = `Show more (${total - shown.length} left)`;
 }
 function renderMenu() {
-  $('mGps').classList.toggle('hidden', state.mode === 'gps' || state.center);
-  $('mPick').classList.toggle('hidden', state.center);
-  $('optCenter').checked = state.center;
+  for (const b of $('srcSeg').children) {
+    b.classList.toggle('on', b.dataset.src === curSrc()); b.setAttribute('aria-checked', b.dataset.src === curSrc());
+    if (b.dataset.src === 'gps') b.classList.toggle('dis', state.gpsBlocked);
+  }
+  if (!state.gpsBlocked) $('gpsNote').classList.add('hidden');
   $('lyNgs').checked = state.ngs;
   $('ngsSince').classList.toggle('hidden', !state.ngs); $('ngsSinceR').value = state.ngsMin;
   $('ngsSinceT').textContent = state.ngsMin ? `Recovered since ${NGS_SINCE[state.ngsMin]}` : 'Recovered since: any year';
@@ -1306,7 +1338,6 @@ function closeUi(name) {
   else if (name === 'layers') $('layersOv').classList.add('hidden');
   else if (name === 'about') $('disclaimer').classList.add('hidden');
   else if (name === 'pick') $('pickOv').classList.add('hidden');
-  else if (name === 'goto') $('gotoOv').classList.add('hidden');
 }
 window.addEventListener('popstate', e => {
   const d = (e.state && e.state.slh) || 0;
@@ -1325,7 +1356,6 @@ function openUi(name) {
   if (name === 'menu') $('menu').classList.remove('hidden');
   else if (name === 'layers') $('layersOv').classList.remove('hidden');
   else if (name === 'pick') $('pickOv').classList.remove('hidden');
-  else if (name === 'goto') $('gotoOv').classList.remove('hidden');
   pushUi(name);
 }
 function showTab(t) {
@@ -1347,22 +1377,12 @@ function wire() {
   try { history.replaceState({ slh: 0 }, ''); } catch (e) { /* ignore */ }
   $('tabMapBtn').onclick = goMap;
   $('tabListBtn').onclick = goList;
-  $('menuBtn').onclick = () => { if (nav.stack.includes('menu')) closeMenu(); else openUi('menu'); };
+  $('menuBtn').onclick = () => { if (nav.stack.includes('menu')) closeMenu(); else { syncGoto(); renderMenu(); openUi('menu'); } };
   $('menu').onclick = e => { if (e.target === $('menu')) closeMenu(); };
-  $('mAbout').onclick = () => {               // swap the menu entry for the about entry
-    $('menu').classList.add('hidden');
-    const k = nav.stack.lastIndexOf('menu');
-    if (k >= 0) { nav.stack[k] = 'about'; try { history.replaceState({ slh: nav.stack.length }, ''); } catch (e) { /* ignore */ } }
-    else pushUi('about');
-    showDisclaimer(false);
-  };
-  $('mGoto').onclick = () => { openGoto(); };
-  $('gotoClose').onclick = () => unwind('goto');
-  $('gotoOv').onclick = e => { if (e.target === $('gotoOv')) unwind('goto'); };
+  $('mAbout').onclick = () => { pushUi('about'); showDisclaimer(false); };           // opens over the menu, so Close or Back returns to it
   $('gTwp').onchange = () => fillGoto(+$('gTwp').value, $('gRge').value, +$('gSec').value);
   $('gotoGo').onclick = doGoto;
-  $('mPick').onclick = () => { state.pickMode = true; showTab('map'); renderMap(); if (!unwind('list')) unwind('menu'); };
-  $('mGps').onclick = () => { state.loc = null; startGPS(); refresh(); if (!unwind('list')) unwind('menu'); };
+  for (const b of $('srcSeg').children) b.onclick = () => chooseSrc(b.dataset.src);
   $('pickCancel').onclick = () => { state.pickMode = false; renderMap(); };
   $('dOk').onclick = () => { store('slhAccepted', '1'); if (!unwind('about')) $('disclaimer').classList.add('hidden'); };
   $('layersBtn').onclick = () => openUi('layers');
@@ -1432,7 +1452,6 @@ function wire() {
   $('lyRoads').onchange = e => { state.roads = e.target.checked; store('slhRoads', state.roads ? '1' : '0'); applyBasemap(); };
   $('lyTown').onchange = e => { state.towns = e.target.checked; store('slhTown', state.towns ? '1' : '0'); refresh(); };
   $('lyCty').onchange = e => { state.cty = e.target.checked; store('slhCty', state.cty ? '1' : '0'); refresh(); };
-  $('optCenter').onchange = e => { setCenterMode(e.target.checked); closeMenu(); };
   $('miClose').onclick = () => { state.selected = null; state.selMark = null; renderMap(); };
   $('miList').onclick = () => { state.filters.sec = state.selected; state.shown = PAGE; refresh(); goList(); };
   new ResizeObserver(() => { sizeMap(); applyView(); }).observe($('mapWrap'));
@@ -1461,6 +1480,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   wire();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) { /* ignore */ } }
   if (!store('slhAccepted')) showDisclaimer(true);
+  watchPermission();
   $('secLabel').textContent = 'Loading data…';
   try { await loadData(); }
   catch (err) {

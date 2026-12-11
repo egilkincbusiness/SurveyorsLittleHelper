@@ -1,4 +1,4 @@
-Surveyor's Little Helper - SLH-v0.18
+Surveyor's Little Helper - SLH-v0.19
 Put every file in this folder at the top level of your GitHub repository (keep the data and icons folders).
 data/townships.json and data/ngs.json are included. ngs.json has Knox County marks only so far.
 To add Cedar: download Cedar from the NGS datasheets page, then run  python convert_ngs.py knox.zip cedar.zip  and replace data/ngs.json.
@@ -37,3 +37,5 @@ New in v0.16: GLO plats, BLM plats and SSO plats (data/plats.json), three toggle
 New in v0.17: in a town the header reads County · S-T-R then the town name; count circle steps 14 px diagonally (inside its own section) off the crosshair; NGS "Recovered since" slider on the Layers panel; NGS info box has Close, Datasheet and Navigate stacked on the right; tapping a mark no longer flashes shut after a slight finger drift.
 
 New in v0.18: "Go to a section…" in the menu (Section, Township, Range pick-lists; keeps your slider radius and zoom); all Show on map tick boxes moved from Layers to the menu (Layers keeps Map style only); BLM corners row removed; count circle steps away from the crosshair (north-east or south-west); section numbers stay visible down to about 16 px per mile, even under the crosshair.
+
+New in v0.19: menu reorganized (Search Settings with a GPS / Map Center / Tapped Location selector and inline Go to a Section; Show On Map; Include In Surveys with BLM plats; About & Disclaimer opens over the menu so Close/Back returns to it). GPS option is greyed when location permission is off and shows how to turn it on.
