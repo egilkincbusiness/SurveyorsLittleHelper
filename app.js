@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.20';
+const VERSION = 'SLH-v0.21';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -43,7 +43,8 @@ const state = {
   selMark: null,
   gpsBlocked: false,    // location permission turned off for this site/app
 };
-const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null, townSv: new Map(), platBySec: new Map(), nPlats: 0, yMin: 1995, yMax: 2026 };
+const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null, townSv: new Map(), roads: [], platBySec: new Map(), nPlats: 0, yMin: 1995, yMax: 2026,
+  index: null, loaded: new Set(), loading: new Map(), failed: new Map(), surveyById: new Map(), platById: new Map(), unmappedKeys: new Set(), hasRoads: false };
 let V = null;           // last computed view
 let watchId = null;
 
@@ -122,23 +123,19 @@ function distToPolys(x, y, pp) {
 /* ---------- data ---------- */
 async function loadData() {
   const get = u => fetch(u, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-  const [sec, sur, ros, twp, cty, sts, plc, cit, rds, plt] = await Promise.all([
-    get('data/sections_all.json'), get('data/surveys_all.json'),
+  const [idx, ros, twp, cty, sts, plc, cit] = await Promise.all([
+    get('data/index.json'),                         // which counties exist, how big, which townships they hold
     get('data/surveyors.json').catch(() => ({})),
     get('data/townships.json').catch(() => null),
     get('data/counties.json').catch(() => null),
     get('data/states.json').catch(() => null),      // optional: neighboring states, used for lines and name tags
     get('data/places.json').catch(() => null),      // optional: incorporated places (towns)
     get('data/cities.json').catch(() => null),      // optional: surveys filed by town and subdivision
-    get('data/roads.json').catch(() => null),       // optional: roads (Census TIGER) in four levels
-    get('data/plats.json').catch(() => null),       // optional: GLO plats, BLM plats, SSO surveys and notes
   ]);
+  D.index = idx; D.hasRoads = !!idx.roads;
+  D.indexBy = new Map(idx.counties.map(c => [c.name, c]));
+  D.yMin = idx.yMin; D.yMax = idx.yMax;
   D.roster = ros || {};
-  D.roads = ((rds && rds.roads) || []).map(r => {
-    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
-    for (let i = 0; i < r.c.length; i += 2) { const x = r.c[i], y = r.c[i + 1]; if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > d) d = y; }
-    return { t: r.t, n: r.n || '', h: r.h || '', k: r.k || '', c: r.c, bb: [a, b, c, d] };
-  });
   for (const f of (twp && twp.features) || []) {
     const polys = f.type === 'Polygon' ? [f.coords] : f.coords;
     let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
@@ -170,29 +167,6 @@ async function loadData() {
     const polys = f.type === 'Polygon' ? [f.coords] : f.coords;
     D.states.push({ name: f.name, polys });
   }
-  for (const s of sec.sections) {
-    const polys = s.type === 'Polygon' ? [s.coords] : s.coords;
-    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
-    for (const poly of polys) for (const p of poly[0]) {
-      if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1];
-    }
-    const o = { key: keyOf(s.twp, s.rge, s.dir, s.sec), twp: +s.twp, rge: +s.rge, dir: s.dir, sec: +s.sec, polys, bbox: [a, b, c, d] };
-    o.county = countyAt((a + c) / 2, (b + d) / 2) || nearCounty((a + c) / 2, (b + d) / 2, 1);
-    D.sections.push(o); D.byKey.set(o.key, o);
-  }
-  const missing = new Set();
-  for (const sv of sur.surveys) {
-    const keys = new Set();
-    for (const loc of sv.locations) for (const n of loc.sections) keys.add(keyOf(loc.twp, loc.rge, loc.dir, n));
-    sv.keys = [...keys];
-    D.surveys.push(sv);
-    for (const k of sv.keys) {
-      if (!D.byKey.has(k)) { missing.add(k); continue; }
-      if (!D.bySec.has(k)) D.bySec.set(k, []);
-      D.bySec.get(k).push(sv);
-    }
-  }
-  buildPlats(plt);
   const title = t => t.toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\bMc([a-z])/g, (m, c) => 'Mc' + c.toUpperCase());
   for (const r of (cit && cit.surveys) || []) {
     const a = r.id.split('-')[0];
@@ -202,9 +176,80 @@ async function loadData() {
     D.townSv.get(r.town).push(sv);
     D.nTownSv = (D.nTownSv || 0) + 1;
   }
-  const yrs = [...D.surveys, ...[...D.townSv.values()].flat()].map(v => +(v.date || '').slice(0, 4)).filter(y => y > 1900);
-  if (yrs.length) { D.yMin = Math.min(...yrs); D.yMax = Math.max(...yrs); }
-  D.meta = { collected: sur.generatedAt, nSections: D.sections.length, nSurveys: D.surveys.length, unmapped: missing.size };
+  D.meta = { collected: idx.collected };
+  await ensureCounties(defaultCounties());
+}
+
+/* ---------- county files: loaded when a search needs them, never twice ---------- */
+function defaultCounties() {                      // before a location exists: all counties if few, else the one at the centre
+  const all = D.index.counties.map(c => c.name);
+  if (all.length <= 4) return all;
+  return [countyAt(CENTER.lon, CENTER.lat) || nearCounty(CENTER.lon, CENTER.lat, 50) || all[0]];
+}
+function ensureCounties(names) {
+  return Promise.all(names.map(n => {
+    if (D.loaded.has(n)) return null;
+    if (D.loading.has(n)) return D.loading.get(n);
+    const e = D.indexBy.get(n); if (!e) return null;
+    setLoadPill();
+    const pr = fetch('data/' + e.file, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(e.file + ' ' + r.status); return r.json(); })
+      .then(j => { ingestCounty(j); D.loaded.add(n); D.failed.delete(n); })
+      .catch(err => { D.failed.set(n, Date.now()); throw err; })
+      .finally(() => { D.loading.delete(n); setLoadPill(); });
+    D.loading.set(n, pr);
+    setLoadPill();
+    return pr;
+  }));
+}
+function requestCounties(names) {                 // used while searching: draw what is loaded now, redraw when the rest arrives
+  const todo = names.filter(n => D.indexBy.has(n) && !D.loaded.has(n) && !D.loading.has(n) && !(D.failed.has(n) && Date.now() - D.failed.get(n) < 15000));
+  if (!todo.length) return;
+  ensureCounties(todo).then(() => refresh(), () => { toast('Could not load ' + todo.join(', ') + ' County. Check your connection.'); refresh(); });
+}
+function setLoadPill() {
+  const el = $('loadPill'); if (!el) return;
+  const n = [...D.loading.keys()];
+  el.textContent = n.length ? `Loading ${n.join(', ')} County…` : '';
+  el.classList.toggle('hidden', !n.length);
+}
+function ingestCounty(j) {
+  const cn = j.name;
+  for (const s of j.sections) {
+    const key = keyOf(s.twp, s.rge, s.dir, s.sec);
+    if (D.byKey.has(key)) continue;
+    const polys = s.type === 'Polygon' ? [s.coords] : s.coords;
+    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+    for (const poly of polys) for (const p of poly[0]) {
+      if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1];
+    }
+    const o = { key, twp: +s.twp, rge: +s.rge, dir: s.dir, sec: +s.sec, polys, bbox: [a, b, c, d], county: cn };
+    D.sections.push(o); D.byKey.set(key, o);
+  }
+  // surveys: a survey that touches two counties is in both files; keep one copy and attach it to every section now known
+  for (const raw of j.surveys) {
+    let sv = D.surveyById.get(raw.id);
+    if (!sv) {
+      sv = raw;
+      const keys = new Set();
+      for (const loc of sv.locations) for (const n of loc.sections) keys.add(keyOf(loc.twp, loc.rge, loc.dir, n));
+      sv.keys = [...keys]; sv.att = new Set();
+      D.surveyById.set(sv.id, sv); D.surveys.push(sv);
+    }
+    for (const k of sv.keys) {
+      if (sv.att.has(k) || !D.byKey.has(k)) continue;
+      sv.att.add(k);
+      if (!D.bySec.has(k)) D.bySec.set(k, []);
+      D.bySec.get(k).push(sv);
+    }
+  }
+  for (const k of j.unmapped || []) D.unmappedKeys.add(k);
+  for (const r of j.roads || []) {
+    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+    for (let i = 0; i < r.c.length; i += 2) { const x = r.c[i], y = r.c[i + 1]; if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > d) d = y; }
+    D.roads.push({ t: r.t, n: r.n || '', h: r.h || '', k: r.k || '', c: r.c, bb: [a, b, c, d] });
+  }
+  buildPlats(j.plats, D.index.plats.base);
+  D.meta.nSections = D.sections.length; D.meta.nSurveys = D.surveys.length; D.meta.unmapped = D.unmappedKeys.size;
 }
 
 /* ---------- plats: GLO and BLM plats cover a whole township, SSO surveys name their sections ---------- */
@@ -213,38 +258,40 @@ function rangeText(a) {
   while (i < a.length) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; out.push(j > i + 1 ? `${a[i]}-${a[j]}` : a.slice(i, j + 1).join(', ')); i = j + 1; }
   return out.join(', ');
 }
-function buildPlats(plt) {
+function buildPlats(plt, base) {
   if (!plt) return;
-  const base = plt.base || '';
   const url = u => u ? base + u : '';
-  const secKeys = (t, r, d, list) => (list || Array.from({ length: 36 }, (_, i) => i + 1)).map(n => keyOf(t, r, d, n)).filter(k => D.byKey.has(k));
-  const add = p => {
-    p.keys = [...new Set(p.keys)]; if (!p.keys.length) return;
-    p.locations = []; p.ls = ''; p.sub = ''; D.nPlats++;
-    for (const k of p.keys) { if (!D.platBySec.has(k)) D.platBySec.set(k, []); D.platBySec.get(k).push(p); }
+  const secKeys = (t, r, d, list) => (list || Array.from({ length: 36 }, (_, i) => i + 1)).map(n => keyOf(t, r, d, n));
+  // a plat that covers sections in two counties arrives with both; keep one copy and attach it to the sections known so far
+  const add = (id, make, keys) => {
+    let p = D.platById.get(id);
+    if (!p) { p = make(); p.att = new Set(); D.platById.set(id, p); p.locations = []; p.ls = ''; p.sub = ''; }
+    for (const k of new Set(keys)) {
+      if (p.att.has(k) || !D.byKey.has(k)) continue;
+      if (!p.att.size) D.nPlats++;
+      p.att.add(k); p.keys = [...p.att];
+      if (!D.platBySec.has(k)) D.platBySec.set(k, []);
+      D.platBySec.get(k).push(p);
+    }
   };
   const twText = list => { const seen = []; for (const [t, r, d] of list) { const x = trLabel(t, r, d); if (!seen.includes(x)) seen.push(x); } return seen.join(', '); };
-  const per = new Map();
-  for (const g of plt.glo || []) { const k = `${g.t}-${g.r}-${g.d}`; per.set(k, (per.get(k) || 0) + 1); }
-  const seenG = new Map();
-  (plt.glo || []).forEach((g, i) => {
-    const k = `${g.t}-${g.r}-${g.d}`, n = per.get(k), j = (seenG.get(k) || 0) + 1; seenG.set(k, j);
-    add({ plat: 'glo', id: 'glo' + i, date: '', title: 'GLO plat' + (n > 1 ? ` (${j} of ${n})` : ''), where: `Whole township · ${trLabel(g.t, g.r, g.d)}`,
-      keys: secKeys(g.t, g.r, g.d), rank: 3,
-      sheets: [{ label: 'Color', pdf: url(g.c), thumb: url(g.th) }, { label: 'Black & white', pdf: url(g.bw) }, { label: 'Patent plat', pdf: url(g.p) }] });
-  });
-  (plt.blm || []).forEach((b, i) => {
-    add({ plat: 'blm', id: 'blm' + i, date: '', title: 'BLM resurvey plat', where: `Whole township · ${twText(b.tw)}`, rank: 2,
-      keys: b.tw.flatMap(([t, r, d]) => secKeys(t, r, d)), sheets: [{ label: 'Plat', pdf: url(b.pdf), thumb: url(b.th) }] });
-  });
-  (plt.sso || []).forEach((x, i) => {
-    const title = x.pdf.startsWith('apps/') ? `SSO survey${x.app ? ' #' + x.app : ''}` : x.pdf.startsWith('blmnotes/') ? 'BLM survey notes'
-      : x.pdf.startsWith('usresurveys/') ? `US resurvey${x.book ? ' book ' + x.book : ''}${x.page ? ' p.' + x.page : ''}` : 'SSO record';
-    const desc = x.desc && !/^T[\d,]+N/.test(x.desc) ? x.desc : '';
-    add({ plat: 'sso', id: 'sso' + i, date: x.date || '', title, desc, rank: x.date ? 0 : 1,
-      where: `Sec ${rangeText(x.s)} · ${twText(x.tw)}`,
-      keys: x.tw.flatMap(([t, r, d]) => secKeys(t, r, d, x.s)), sheets: [{ label: 'Open', pdf: url(x.pdf), thumb: url(x.th) }] });
-  });
+  for (const g of plt.glo || []) {
+    add('glo' + g.gid, () => ({ plat: 'glo', id: 'glo' + g.gid, date: '', title: 'GLO plat' + (g.n > 1 ? ` (${g.j} of ${g.n})` : ''), where: `Whole township · ${trLabel(g.t, g.r, g.d)}`, rank: 3,
+      keys: [], sheets: [{ label: 'Color', pdf: url(g.c), thumb: url(g.th) }, { label: 'Black & white', pdf: url(g.bw) }, { label: 'Patent plat', pdf: url(g.p) }] }), secKeys(g.t, g.r, g.d));
+  }
+  for (const b of plt.blm || []) {
+    add('blm' + b.gid, () => ({ plat: 'blm', id: 'blm' + b.gid, date: '', title: 'BLM resurvey plat', where: `Whole township · ${twText(b.tw)}`, rank: 2,
+      keys: [], sheets: [{ label: 'Plat', pdf: url(b.pdf), thumb: url(b.th) }] }), b.tw.flatMap(([t, r, d]) => secKeys(t, r, d)));
+  }
+  for (const x of plt.sso || []) {
+    add('sso' + x.gid, () => {
+      const title = x.pdf.startsWith('apps/') ? `SSO survey${x.app ? ' #' + x.app : ''}` : x.pdf.startsWith('blmnotes/') ? 'BLM survey notes'
+        : x.pdf.startsWith('usresurveys/') ? `US resurvey${x.book ? ' book ' + x.book : ''}${x.page ? ' p.' + x.page : ''}` : 'SSO record';
+      const desc = x.desc && !/^T[\d,]+N/.test(x.desc) ? x.desc : '';
+      return { plat: 'sso', id: 'sso' + x.gid, date: x.date || '', title, desc, rank: x.date ? 0 : 1,
+        where: `Sec ${rangeText(x.s)} · ${twText(x.tw)}`, keys: [], sheets: [{ label: 'Open', pdf: url(x.pdf), thumb: url(x.th) }] };
+    }, x.tw.flatMap(([t, r, d]) => secKeys(t, r, d, x.s)));
+  }
 }
 const platsOk = f => !f.ls.size && !f.sub.size;         // a surveyor or subdivision filter hides plats; the year slider never touches them
 const secPlats = (key, f) => platsOk(f) ? (D.platBySec.get(key) || []).filter(p => state[p.plat]) : [];
@@ -312,11 +359,15 @@ function compute() {
   let touched = null;
   if (hasLoc && useCty) {
     touched = new Set();
-    const reach = Math.max(R, 0.5 * MI);
+    const reach = Math.max(R, 0.5 * MI), nearby = [];
     for (const c of D.counties) {
       const pp = c.polys.map(poly => poly.map(ring => ring.map(p => proj.fwd(p[0], p[1]))));
-      if (inPolys(0, 0, pp) || distToPolys(0, 0, pp) <= reach) touched.add(c.name);
+      const inside = inPolys(0, 0, pp), dist = inside ? 0 : distToPolys(0, 0, pp);
+      if (inside || dist <= reach) touched.add(c.name);
+      if (dist <= drawR) nearby.push(c.name);
     }
+    // county files are fetched when a search reaches them; what is loaded is drawn now, the rest when it arrives
+    requestCounties(touched.size ? [...touched] : nearby);
   }
   const dPad = hasLoc ? (Math.max(R, 8 * MI) + 2000) / 111000 : 0, dPadLon = dPad / Math.cos(ref.lat * Math.PI / 180);
   for (const s of D.sections) {
@@ -464,8 +515,8 @@ function sectionPoint(sec) {                  // a point that is really inside t
   return [(b + d) / 2, (a + c) / 2];
 }
 function gotoOptions() {
-  const tw = new Map();
-  for (const s of D.sections) { const k = s.twp; if (!tw.has(k)) tw.set(k, new Set()); tw.get(k).add(s.rge + s.dir); }
+  const tw = new Map();                         // townships and ranges come from the index, so every county is listed before it is loaded
+  for (const c of D.index.counties) for (const [t, r] of c.tr) { if (!tw.has(t)) tw.set(t, new Set()); tw.get(t).add(r); }
   return tw;
 }
 function fillGoto(twp, rge, secN) {
@@ -485,11 +536,18 @@ function syncGoto() {                         // fill the menu's section boxes: 
   const cur = V && V.current ? V.current.s : null;
   fillGoto(last ? last.t : cur ? cur.twp : 0, last ? last.r : cur ? cur.rge + cur.dir : '', last ? last.n : cur ? cur.sec : 1);
 }
-function doGoto() {
+async function doGoto() {
   const t = +$('gTwp').value, rr = $('gRge').value, n = +$('gSec').value;
   const rge = parseInt(rr), dir = rr.slice(-1);
-  const sec = D.byKey.get(keyOf(t, rge, dir, n));
   store('slhGoto', JSON.stringify({ t, r: rr, n }));
+  const holders = D.index.counties.filter(c => c.tr.some(([tt, r]) => tt === t && r === rr)).map(c => c.name);
+  if (holders.some(h => !D.loaded.has(h))) {
+    $('gotoGo').disabled = true;
+    try { await ensureCounties(holders); }
+    catch (e) { $('gotoMsg').textContent = 'Could not load that county. Check your connection.'; $('gotoMsg').classList.remove('hidden'); $('gotoGo').disabled = false; return; }
+    $('gotoGo').disabled = false;
+  }
+  const sec = D.byKey.get(keyOf(t, rge, dir, n));
   if (!sec) { $('gotoMsg').textContent = "That section isn't on the map yet."; $('gotoMsg').classList.remove('hidden'); return; }
   const [lat, lon] = sectionPoint(sec);
   unwind('menu');
@@ -604,7 +662,7 @@ function renderHeader() {
     let near = null;
     for (const i of V.near) if (!near || i.dist < near.dist) near = i;
     if (near && near.dist < 1000) L.textContent = 'Between sections';
-    else L.textContent = 'Outside the data area';
+    else L.textContent = D.loading.size ? 'Loading county data…' : 'Outside the data area';
   }
   const tw = townshipAt(state.loc.lon, state.loc.lat);
   const inTown = D.towns.find(t => state.loc.lon >= t.bbox[0] && state.loc.lon <= t.bbox[2] && state.loc.lat >= t.bbox[1] && state.loc.lat <= t.bbox[3] && inPolys(state.loc.lon, state.loc.lat, t.polys));
@@ -765,13 +823,13 @@ function renderMenu() {
   $('lyRoads').checked = state.roads;
   $('optNames').checked = state.names;
   $('optTownSv').checked = state.townSv; $('optSecInTown').checked = state.secInTown;
-  $('mapNote').classList.toggle('hidden', !(state.basemap === 'map' && !CFG.cartoKey));
   for (const r of document.querySelectorAll('input[name=bm]')) r.checked = r.value === state.basemap;
   const nn = $('ngsNote');
   nn.classList.toggle('hidden', !(state.ngs && D.marks !== null && !D.ngsFile));
   nn.textContent = 'The monument file is not installed yet (data/ngs.json).';
   const m = D.meta;
-  $('dataInfo').innerHTML = `${VERSION}. Survey list collected ${esc((m.collected || '').slice(0, 10))}: ${m.nSurveys.toLocaleString()} surveys by section, ${(D.nTownSv || 0).toLocaleString()} by town, ${m.nSections.toLocaleString()} section outlines.` +
+  const nc = D.index.counties.length, ld = D.loaded.size;
+  $('dataInfo').innerHTML = `${VERSION}. Survey list collected ${esc((m.collected || '').slice(0, 10))}. ${nc} count${nc > 1 ? 'ies' : 'y'} available; ${ld} loaded so far (${m.nSurveys.toLocaleString()} surveys by section, ${(D.nTownSv || 0).toLocaleString()} by town, ${m.nSections.toLocaleString()} section outlines).` +
     (m.unmapped ? ` ${m.unmapped} section${m.unmapped > 1 ? 's' : ''} named in surveys could not be placed on the map.` : '');
 }
 
@@ -804,7 +862,7 @@ const HI = (window.devicePixelRatio || 1) > 1.5;
 const SRC = {
   sat: { maxZ: 16, url: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`,
     attrib: 'Imagery: USGS The National Map (USDA NAIP)' },
-  carto: { maxZ: 18, url: (z, x, y) => `https://basemaps.cartocdn.com/rastertiles/${state.roads && D.roads.length ? 'voyager_nolabels' : 'voyager'}/${z}/${x}/${y}${HI ? '@2x' : ''}.png?key=${encodeURIComponent(CFG.cartoKey)}`,
+  carto: { maxZ: 18, url: (z, x, y) => `https://basemaps.cartocdn.com/rastertiles/${state.roads && D.hasRoads ? 'voyager_nolabels' : 'voyager'}/${z}/${x}/${y}${HI ? '@2x' : ''}.png?key=${encodeURIComponent(CFG.cartoKey)}`,
     attrib: '© OpenStreetMap contributors © CARTO' },
   topo: { maxZ: 16, url: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/${z}/${y}/${x}`,
     attrib: 'Map: USGS The National Map' },
@@ -862,7 +920,7 @@ function applyBasemap() {
   svg.classList.toggle('road', state.basemap === 'map');
   const src = tileSrc();
   $('attrib').classList.toggle('hidden', !src);
-  if (src) $('attrib').textContent = src.attrib + (state.roads && D.roads.length ? ' · Roads: U.S. Census Bureau' : '');
+  if (src) $('attrib').textContent = src.attrib + (state.roads && D.hasRoads ? ' · Roads: U.S. Census Bureau' : '');
   gTiles.style.filter = state.basemap === 'sat' ? 'contrast(1.22) saturate(1.15)' : state.basemap === 'map' ? 'contrast(1.3) saturate(1.35)' : '';
   clearTiles();
   applyView();
@@ -894,7 +952,7 @@ function pathD(pp) {
 let roadsByTier = null;
 function buildRoads(proj) {
   roadsByTier = null;
-  if (!state.roads || !D.roads.length || !V.near.length) return;
+  if (!state.roads || !D.hasRoads || !V.near.length) return;
   let a = 1e12, b = 1e12, c = -1e12, d = -1e12;
   for (const i of V.near) for (const q of i.pp[0][0]) { if (q[0] < a) a = q[0]; if (q[0] > c) c = q[0]; if (q[1] < b) b = q[1]; if (q[1] > d) d = q[1]; }
   const m = 1700; a -= m; b -= m; c += m; d += m;
@@ -1376,8 +1434,18 @@ function showTab(t) {
 function goList() { if (state.tab !== 'list') { showTab('list'); pushUi('list'); } }
 function goMap() { if (!unwind('list')) showTab('map'); }
 function closeMenu() { if (!unwind('menu')) $('menu').classList.add('hidden'); }
-function showDisclaimer(first) {
-  $('dOk').textContent = first ? 'I understand' : 'Close';
+// The disclaimer is shown on first use, again once a year, and again whenever its wording changes (raise DISC_VERSION).
+const DISC_VERSION = 2, DISC_DAYS = 365;
+function ackState() {                             // 'ok' | 'first' | 'again'
+  let a = null; try { a = JSON.parse(store('slhAck') || 'null'); } catch (e) { a = null; }
+  if (!a) return store('slhAccepted') ? 'again' : 'first';   // the older yes/no flag counts as "seen before"
+  const age = Date.now() - a.t;
+  return a.v === DISC_VERSION && age >= 0 && age < DISC_DAYS * 864e5 ? 'ok' : 'again';
+}
+function showDisclaimer(mode) {                   // mode: 'first' | 'again' | 'about'
+  $('disclaimer').dataset.mode = mode;
+  $('dOk').textContent = mode === 'about' ? 'Close' : 'I understand';
+  $('dRemind').classList.toggle('hidden', mode !== 'again');
   $('disclaimer').classList.remove('hidden');
 }
 function wire() {
@@ -1386,12 +1454,12 @@ function wire() {
   $('tabListBtn').onclick = goList;
   $('menuBtn').onclick = () => { if (nav.stack.includes('menu')) closeMenu(); else { syncGoto(); renderMenu(); openUi('menu'); } };
   $('menu').onclick = e => { if (e.target === $('menu')) closeMenu(); };
-  $('mAbout').onclick = () => { pushUi('about'); showDisclaimer(false); };           // opens over the menu, so Close or Back returns to it
+  $('mAbout').onclick = () => { pushUi('about'); showDisclaimer('about'); };           // opens over the menu, so Close or Back returns to it
   $('gTwp').onchange = () => fillGoto(+$('gTwp').value, $('gRge').value, +$('gSec').value);
   $('gotoGo').onclick = doGoto;
   for (const b of $('srcSeg').children) b.onclick = () => chooseSrc(b.dataset.src);
   $('pickCancel').onclick = () => { state.pickMode = false; renderMap(); };
-  $('dOk').onclick = () => { store('slhAccepted', '1'); if (!unwind('about')) $('disclaimer').classList.add('hidden'); };
+  $('dOk').onclick = () => { if ($('disclaimer').dataset.mode !== 'about') store('slhAck', JSON.stringify({ v: DISC_VERSION, t: Date.now() })); if (!unwind('about')) $('disclaimer').classList.add('hidden'); };
   $('layersBtn').onclick = () => openUi('layers');
   $('layersOv').onclick = e => { if (e.target === $('layersOv')) unwind('layers'); };
   $('optNames').onchange = e => { state.names = e.target.checked; store('slhNames', state.names ? '1' : '0'); refresh(); };
@@ -1487,7 +1555,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 (async function init() {
   wire();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) { /* ignore */ } }
-  if (!store('slhAccepted')) showDisclaimer(true);
+  { const a = ackState(); if (a !== 'ok') showDisclaimer(a); }
   watchPermission();
   $('secLabel').textContent = 'Loading data…';
   try { await loadData(); }

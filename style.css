@@ -323,3 +323,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 #menu .panel>*{flex-shrink:0}
 .townHere{fill:rgba(236,150,30,.30);stroke:none;fill-rule:evenodd;pointer-events:none}
 #map.sat .townHere{fill:rgba(255,190,70,.30)}
+
+/* v0.21: county loading note */
+#loadPill{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 72px);background:#222;color:#fff;padding:7px 14px;border-radius:999px;font-size:14px;z-index:15;max-width:calc(100% - 32px);text-align:center;pointer-events:none}
+#loadPill.hidden{display:none}

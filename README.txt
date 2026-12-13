@@ -1,4 +1,4 @@
-Surveyor's Little Helper - SLH-v0.20
+Surveyor's Little Helper - SLH-v0.21
 Put every file in this folder at the top level of your GitHub repository (keep the data and icons folders).
 data/townships.json and data/ngs.json are included. ngs.json has Knox County marks only so far.
 To add Cedar: download Cedar from the NGS datasheets page, then run  python convert_ngs.py knox.zip cedar.zip  and replace data/ngs.json.
@@ -41,3 +41,12 @@ New in v0.18: "Go to a section…" in the menu (Section, Township, Range pick-li
 New in v0.19: menu reorganized (Search Settings with a GPS / Map Center / Tapped Location selector and inline Go to a Section; Show On Map; Include In Surveys with BLM plats; About & Disclaimer opens over the menu so Close/Back returns to it). GPS option is greyed when location permission is off and shows how to turn it on.
 
 New in v0.20: "Include Towns within Search Radius" (renamed town surveys toggle, off by default) and new "Include Section while inside a Town" (off by default): inside a town with it off, the list shows that town's surveys only (no section surveys, no plats), the section circles and section highlight are hidden and the town is highlighted instead.
+
+New in v0.21: data is split into one file per county (data/county/knox.json, cedar.json) plus data/index.json; the app downloads only the
+counties a search reaches and shows "Loading ... County" while it does. The combined collector files (sections_all, surveys_all,
+roads, plats) are no longer part of the app. To rebuild the county files after a new collection, run
+  python split_counties.py SOURCE_FOLDER data
+(SOURCE_FOLDER holds sections_all.json surveys_all.json roads.json plats.json counties.json cities.json).
+A survey that touches two counties is stored in both files; the app keeps one copy.
+The disclaimer is shown on first use, then again once a year, and again whenever DISC_VERSION in app.js is raised.
+To change the version number everywhere in one step:  python set_version.py 0.22 .   (run it inside the app folder; with no number it only checks)

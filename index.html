@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.20">
+<link rel="stylesheet" href="style.css?v=0.21">
 </head>
 <body>
 
@@ -42,7 +42,6 @@
           <label class="mrow"><input type="radio" name="bm" value="sections"><span>Sections<small>Plain section blocks and town names</small></span></label>
           <label class="mrow"><input type="radio" name="bm" value="map"><span>Map<small>Roads and towns, with section outlines</small></span></label>
           <label class="mrow"><input type="radio" name="bm" value="sat"><span>Satellite<small>Aerial photos, with section outlines</small></span></label>
-          <div id="mapNote" class="note hidden">Showing a basic USGS map until the road map key is added.</div>
         </div>
       </div>
       <button id="recenter" aria-label="Recenter map" title="Recenter">
@@ -136,9 +135,9 @@
     <div class="mhead">Include In Surveys</div>
     <label class="mrow"><input type="checkbox" id="optTownSv"><span>Include Towns within Search Radius</span></label>
     <label class="mrow"><input type="checkbox" id="optSecInTown"><span>Include Section while inside a Town</span></label>
-    <label class="mrow"><input type="checkbox" id="lyGlo"><span>GLO Plats<small>Original 1800s plats</small></span></label>
-    <label class="mrow"><input type="checkbox" id="lyBlm"><span>BLM Plats<small>BLM resurvey plats</small></span></label>
-    <label class="mrow"><input type="checkbox" id="lySso"><span>SSO Plats<small>State office surveys and notes</small></span></label>
+    <label class="mrow"><input type="checkbox" id="lyGlo"><span>GLO Plats<small>General Land Office Original 1800s Plats</small></span></label>
+    <label class="mrow"><input type="checkbox" id="lyBlm"><span>BLM Plats<small>Bureau of Land Management Resurvey Plats</small></span></label>
+    <label class="mrow"><input type="checkbox" id="lySso"><span>SSO Plats<small>State Surveyor's Office Plats</small></span></label>
     <label class="mrow"><input type="checkbox" id="optNames"><span>Show Surveyor Names<small>Adds the last name to the license number.</small></span></label>
     <button id="mAbout" role="menuitem" class="mheadBtn">About &amp; Disclaimer</button>
     <div id="dataInfo"></div>
@@ -146,6 +145,7 @@
 </div>
 
 <div id="toast" class="hidden"></div>
+<div id="loadPill" class="hidden" role="status"></div>
 
 <div id="pickOv" class="overlay hidden">
   <div id="pickSheet" role="dialog" aria-label="Choose">
@@ -159,12 +159,13 @@
 <div id="disclaimer" class="overlay hidden">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dTitle">
     <h2 id="dTitle">Before you use this</h2>
+    <p id="dRemind" class="hidden"><b>Yearly reminder:</b> this app is a finding aid. It cannot be used to survey, and it is not a substitute for the state's records.</p>
     <p><b>Surveyor's Little Helper</b> is an unofficial finding aid. It is not made by, endorsed by, or connected to the Nebraska State Surveyor's Office.</p>
     <ul>
       <li>It helps you find survey records. It is <b>not a survey</b> and cannot establish a boundary, a corner, or a legal description.</li>
-      <li>Section outlines come from state mapping data and are approximate. Phone GPS can be off by many feet.</li>
+      <li>Section outlines come from state mapping data and are approximate.</li>
       <li>The list may be incomplete or out of date, and a survey can be placed in the wrong section. Always check the official repository and the original records.</li>
-      <li>Surveys filed by town and subdivision carry no section, so they appear only through the town (see Settings), and a survey with neither may not appear at all.</li>
+      <li>Surveys filed by town and subdivision carry no section, so they appear only when you are in that town or when Include Towns within Search Radius is on in the menu, and a survey with neither may not appear at all.</li>
       <li>GLO, BLM and State Surveyor's Office plats come from the state's plat pages. Township-wide plats are listed for every section in the township, and a record that names several townships is applied to each one, so a plat may be listed for a section it does not actually cover. Open the PDF to check.</li>
       <li>Monument (NGS) positions come from federal records and may be out of date. A mark may be disturbed or destroyed. Never rely on one without finding and checking it.</li>
       <li>Survey images belong to the state repository and open from the state's website.</li>
@@ -175,6 +176,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.20"></script>
+<script src="app.js?v=0.21"></script>
 </body>
 </html>
