@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.21';
+const VERSION = 'SLH-v0.22';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -41,6 +41,7 @@ const state = {
   towns: store('slhTown') !== '0',        // town shading, outlines and names
   cty: store('slhCty') !== '0',          // county lines, labels and neighbor tint
   selMark: null,
+  goOpen: false, allCty: false, enteredTxt: '',
   gpsBlocked: false,    // location permission turned off for this site/app
 };
 const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null, townSv: new Map(), roads: [], platBySec: new Map(), nPlats: 0, yMin: 1995, yMax: 2026,
@@ -192,14 +193,96 @@ function ensureCounties(names) {
     if (D.loading.has(n)) return D.loading.get(n);
     const e = D.indexBy.get(n); if (!e) return null;
     setLoadPill();
-    const pr = fetch('data/' + e.file, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(e.file + ' ' + r.status); return r.json(); })
-      .then(j => { ingestCounty(j); D.loaded.add(n); D.failed.delete(n); })
+    const pr = fetchCounty(e)
+      .then(j => { ingestCounty(j); D.loaded.add(n); D.failed.delete(n); markUsed([n]); })
       .catch(err => { D.failed.set(n, Date.now()); throw err; })
       .finally(() => { D.loading.delete(n); setLoadPill(); });
     D.loading.set(n, pr);
     setLoadPill();
     return pr;
   }));
+}
+/* ---------- saved counties: county files kept on the phone (Cache Storage); checked counties stay, the 6 most recently used others rotate ---------- */
+const SAVE_KEY = 'slhSaved', CACHE = 'slh-counties', AUTO_SLOTS = 6;
+const canSave = () => typeof caches !== 'undefined' && !!caches.open;
+function savedMap() { try { return JSON.parse(store(SAVE_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function putSaved(m) { store(SAVE_KEY, JSON.stringify(m)); }
+const verOf = e => `${e.bytes}|${D.index.collected}`;
+const urlOf = e => 'data/' + e.file;
+async function fetchCounty(e) {
+  const sv = savedMap()[e.name];
+  if (canSave() && sv && sv.v === verOf(e)) {                       // already on this phone and still current
+    try {
+      const c = await caches.open(CACHE), r = await c.match(urlOf(e));
+      if (r) { const j = await r.json(); return j; }
+    } catch (err) { /* fall through to the network */ }
+  }
+  const r = await fetch(urlOf(e), { cache: 'no-cache' });
+  if (!r.ok) throw new Error(e.file + ' ' + r.status);
+  const copy = r.clone(), j = await r.json();
+  if (canSave()) saveCounty(e, copy).catch(() => { /* storage full or blocked: the county still works, it just isn't kept */ });
+  return j;
+}
+async function saveCounty(e, resp) {
+  const c = await caches.open(CACHE);
+  await c.put(urlOf(e), resp);
+  const m = savedMap(), fresh = !m[e.name];
+  m[e.name] = { pin: fresh ? false : !!m[e.name].pin, t: Date.now(), v: verOf(e) };
+  putSaved(m);
+  await enforceRotation();
+  if (fresh && savedMap()[e.name] && !savedMap()[e.name].pin) toast(`Saving ${e.name} County to this phone`);
+  renderOfflineSum();
+}
+async function enforceRotation() {
+  const m = savedMap();
+  const autos = Object.keys(m).filter(k => !m[k].pin).sort((a, b) => m[b].t - m[a].t);
+  for (const k of autos.slice(AUTO_SLOTS)) {
+    delete m[k];
+    const e = D.indexBy.get(k);
+    try { if (e) await (await caches.open(CACHE)).delete(urlOf(e)); } catch (err) { /* ignore */ }
+  }
+  putSaved(m);
+}
+let lastUsedWrite = 0;
+function markUsed(names, force) {                   // counties a search touches count as "recently used"
+  if (!force && Date.now() - lastUsedWrite < 60000) return;
+  const m = savedMap(); let ch = false;
+  for (const n of names) if (m[n] && Date.now() - m[n].t > 1000) { m[n].t = Date.now(); ch = true; }
+  if (ch) { putSaved(m); lastUsedWrite = Date.now(); }
+}
+async function setPinned(name, on) {
+  const e = D.indexBy.get(name); if (!e) return;
+  if (!canSave()) { toast("This browser can't keep county data."); renderOffline(); return; }
+  let m = savedMap();
+  if (on) {
+    if (!m[name]) {                                   // not on the phone yet: download and keep it
+      try { const r = await fetch(urlOf(e), { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); await saveCounty(e, r); }
+      catch (err) { toast('Could not save ' + name + ' County. Check your connection.'); renderOffline(); return; }
+    }
+    m = savedMap();
+    if (m[name]) { m[name].pin = true; m[name].t = Date.now(); putSaved(m); }
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (err) { /* ignore */ }
+  } else if (m[name]) { m[name].pin = false; putSaved(m); await enforceRotation(); }
+  renderOffline(); renderOfflineSum();
+}
+const NE_COUNTIES = ['Adams','Antelope','Arthur','Banner','Blaine','Boone','Box Butte','Boyd','Brown','Buffalo','Burt','Butler','Cass','Cedar','Chase','Cherry','Cheyenne','Clay','Colfax','Cuming','Custer','Dakota','Dawes','Dawson','Deuel','Dixon','Dodge','Douglas','Dundy','Fillmore','Franklin','Frontier','Furnas','Gage','Garden','Garfield','Gosper','Grant','Greeley','Hall','Hamilton','Harlan','Hayes','Hitchcock','Holt','Hooker','Howard','Jefferson','Johnson','Kearney','Keith','Keya Paha','Kimball','Knox','Lancaster','Lincoln','Logan','Loup','Madison','McPherson','Merrick','Morrill','Nance','Nemaha','Nuckolls','Otoe','Pawnee','Perkins','Phelps','Pierce','Platte','Polk','Red Willow','Richardson','Rock','Saline','Sarpy','Saunders','Scotts Bluff','Seward','Sheridan','Sherman','Sioux','Stanton','Thayer','Thomas','Thurston','Valley','Washington','Wayne','Webster','Wheeler','York'];
+function renderOfflineSum() {
+  const el = $('offSum'); if (!el) return;
+  const m = savedMap(), n = Object.keys(m).length;
+  el.textContent = !canSave() ? 'Not available in this browser' : n ? `${n} saved` : 'None saved yet';
+}
+function renderOffline() {
+  const m = savedMap(), have = new Set(D.index.counties.map(c => c.name));
+  const mb = b => (b / 1048576).toFixed(1) + ' MB';
+  const d0 = (D.index.collected || '').slice(0, 10);
+  const day = d0 ? new Date(d0 + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const row = c => {
+    const sv = m[c.name], state_ = sv ? (sv.pin ? 'Saved' : 'Saved automatically') : 'Not saved';
+    return `<label class="orow"><input type="checkbox" data-c="${esc(c.name)}"${sv && sv.pin ? ' checked' : ''}${canSave() ? '' : ' disabled'}><span>${esc(c.name)}<small>${state_} · ${mb(c.bytes)} · collected ${esc(day)}</small></span></label>`;
+  };
+  const rest = NE_COUNTIES.filter(n => !have.has(n));
+  $('oList').innerHTML = '<div class="ohead">Available</div>' + D.index.counties.slice().sort((a, b) => a.name.localeCompare(b.name)).map(row).join('') +
+    '<div class="ohead">Not available yet</div>' + rest.map(n => `<div class="orow dis"><span>${esc(n)}<small>Not available yet</small></span></div>`).join('');
 }
 function requestCounties(names) {                 // used while searching: draw what is loaded now, redraw when the rest arrives
   const todo = names.filter(n => D.indexBy.has(n) && !D.loaded.has(n) && !D.loading.has(n) && !(D.failed.has(n) && Date.now() - D.failed.get(n) < 15000));
@@ -368,6 +451,7 @@ function compute() {
     }
     // county files are fetched when a search reaches them; what is loaded is drawn now, the rest when it arrives
     requestCounties(touched.size ? [...touched] : nearby);
+    markUsed([...touched]);
   }
   const dPad = hasLoc ? (Math.max(R, 8 * MI) + 2000) / 111000 : 0, dPadLon = dPad / Math.cos(ref.lat * Math.PI / 180);
   for (const s of D.sections) {
@@ -514,42 +598,65 @@ function sectionPoint(sec) {                  // a point that is really inside t
   for (const [lon, lat] of tries) if (inPolys(lon, lat, sec.polys)) return [lat, lon];
   return [(b + d) / 2, (a + c) / 2];
 }
+// Statewide grid from the state's township/range data: T1N-T35N, R1E-R19E and R1W-R59W (6th Principal Meridian).
+const ALL_TWPS = Array.from({ length: 35 }, (_, i) => i + 1);
+const ALL_RGES = [...Array.from({ length: 19 }, (_, i) => (19 - i) + 'E'), ...Array.from({ length: 59 }, (_, i) => (i + 1) + 'W')];   // east to west
+const rgeVal = r => (r.slice(-1) === 'W' ? -1 : 1) * parseInt(r);
 function gotoOptions() {
-  const tw = new Map();                         // townships and ranges come from the index, so every county is listed before it is loaded
-  for (const c of D.index.counties) for (const [t, r] of c.tr) { if (!tw.has(t)) tw.set(t, new Set()); tw.get(t).add(r); }
+  const tw = new Map();
+  if (state.allCty) { for (const t of ALL_TWPS) tw.set(t, new Set(ALL_RGES)); return tw; }
+  for (const c of D.index.counties) for (const [t, r] of c.tr) { if (!tw.has(t)) tw.set(t, new Set()); tw.get(t).add(r); }   // from the index: every collected county, loaded or not
   return tw;
 }
-function fillGoto(twp, rge, secN) {
+function fillGoto(twp, rge, secN) {             // twp 0, rge '' and secN 0 mean "Pick one"
   const tw = gotoOptions();
   const twps = [...tw.keys()].sort((a, b) => a - b);
-  if (!tw.has(twp)) twp = twps[0];
-  $('gTwp').innerHTML = twps.map(t => `<option value="${t}"${t === twp ? ' selected' : ''}>T${t}N</option>`).join('');
-  const sv = r => (r.slice(-1) === 'W' ? -1 : 1) * parseInt(r);
-  const rs = [...tw.get(twp)].sort((a, b) => sv(a) - sv(b));
-  if (!rs.includes(rge)) rge = rs[0];
-  $('gRge').innerHTML = rs.map(r => `<option value="${r}"${r === rge ? ' selected' : ''}>R${r}</option>`).join('');
-  $('gSec').innerHTML = Array.from({ length: 36 }, (_, i) => `<option value="${i + 1}"${i + 1 === secN ? ' selected' : ''}>${i + 1}</option>`).join('');
+  if (!tw.has(twp)) twp = 0;
+  $('gTwp').innerHTML = '<option value="">Pick one</option>' + twps.map(t => `<option value="${t}"${t === twp ? ' selected' : ''}>T${t}N</option>`).join('');
+  let rs;
+  if (twp) rs = [...tw.get(twp)];
+  else rs = [...new Set([...tw.values()].flatMap(x => [...x]))];       // no township yet: every range that exists
+  rs.sort((a, b) => rgeVal(b) - rgeVal(a));                              // east to west
+  if (!rs.includes(rge)) rge = '';
+  $('gRge').innerHTML = '<option value="">Pick one</option>' + rs.map(r => `<option value="${r}"${r === rge ? ' selected' : ''}>R${r}</option>`).join('');
+  $('gSec').innerHTML = '<option value="">Pick one</option>' + Array.from({ length: 36 }, (_, i) => `<option value="${i + 1}"${i + 1 === secN ? ' selected' : ''}>${i + 1}</option>`).join('');
   $('gotoMsg').classList.add('hidden');
+  updateGoBtn();
 }
-function syncGoto() {                         // fill the menu's section boxes: last one used, else the section you are in
+function updateGoBtn() { $('gotoGo').disabled = !($('gSec').value && $('gTwp').value && $('gRge').value); }
+function syncGoto() {                           // fill the boxes with the last section you went to; "Pick one" the first time
   let last = null; try { last = JSON.parse(store('slhGoto') || 'null'); } catch (e) { last = null; }
-  const cur = V && V.current ? V.current.s : null;
-  fillGoto(last ? last.t : cur ? cur.twp : 0, last ? last.r : cur ? cur.rge + cur.dir : '', last ? last.n : cur ? cur.sec : 1);
+  fillGoto(last ? last.t : 0, last ? last.r : '', last ? last.n : 0);
+}
+function renderGoto() {
+  const on = curSrc() === 'entered';
+  $('goRow').classList.toggle('on', on);
+  $('goRowT').textContent = on && state.enteredTxt ? 'Go to a section · ' + state.enteredTxt : 'Go to a section';
+  $('goBody').classList.toggle('hidden', !state.goOpen);
+  $('goChev').textContent = state.goOpen ? '▾' : '▸';
+  $('goRow').setAttribute('aria-expanded', state.goOpen);
+  $('optAllCty').checked = state.allCty;
+  $('allCtyTag').textContent = state.allCty ? 'All counties' : 'Archived only';
 }
 async function doGoto() {
   const t = +$('gTwp').value, rr = $('gRge').value, n = +$('gSec').value;
+  if (!t || !rr || !n) return;
   const rge = parseInt(rr), dir = rr.slice(-1);
   store('slhGoto', JSON.stringify({ t, r: rr, n }));
+  const msg = m => { $('gotoMsg').textContent = m; $('gotoMsg').classList.remove('hidden'); };
+  const nope = `S${n}-T${t}N-R${rr} isn't archived yet.`;
   const holders = D.index.counties.filter(c => c.tr.some(([tt, r]) => tt === t && r === rr)).map(c => c.name);
+  if (!holders.length) { msg(nope); return; }
   if (holders.some(h => !D.loaded.has(h))) {
-    $('gotoGo').disabled = true;
+    $('gotoGo').disabled = true; msg('Loading county data…');
     try { await ensureCounties(holders); }
-    catch (e) { $('gotoMsg').textContent = 'Could not load that county. Check your connection.'; $('gotoMsg').classList.remove('hidden'); $('gotoGo').disabled = false; return; }
-    $('gotoGo').disabled = false;
+    catch (e) { msg('Could not load that county. Check your connection.'); updateGoBtn(); return; }
+    updateGoBtn();
   }
   const sec = D.byKey.get(keyOf(t, rge, dir, n));
-  if (!sec) { $('gotoMsg').textContent = "That section isn't on the map yet."; $('gotoMsg').classList.remove('hidden'); return; }
+  if (!sec) { msg(nope); return; }
   const [lat, lon] = sectionPoint(sec);
+  state.enteredTxt = secLabel(sec);
   unwind('menu');
   stopGPS(); state.center = false; state.mode = 'manual'; state.pickMode = false;
   state.loc = { lat, lon, acc: 0, source: 'entered' };
@@ -568,8 +675,9 @@ function setManual(lat, lon) {
 }
 
 /* ---------- Search from: GPS / Map Center / Tapped Location ---------- */
-const curSrc = () => state.center ? 'center' : state.mode === 'gps' ? 'gps' : 'tap';
+const curSrc = () => state.center ? 'center' : state.mode === 'gps' ? 'gps' : (state.loc && state.loc.source === 'entered') ? 'entered' : 'tap';
 function chooseSrc(src) {
+  state.goOpen = false; renderGoto();
   if (src === 'gps') {
     if (state.gpsBlocked) { $('gpsNote').textContent = GPS_OFF + ' Website in Chrome: tap the ⓘ or lock icon by the address, then Permissions, then Location, then Allow. Installed app: press and hold the app icon, tap App info, then Permissions, then Location.'; $('gpsNote').classList.remove('hidden'); return; }
     $('gpsNote').classList.add('hidden');
@@ -814,6 +922,7 @@ function renderMenu() {
     if (b.dataset.src === 'gps') b.classList.toggle('dis', state.gpsBlocked);
   }
   if (!state.gpsBlocked) $('gpsNote').classList.add('hidden');
+  renderGoto(); renderOfflineSum();
   $('lyNgs').checked = state.ngs;
   $('ngsSince').classList.toggle('hidden', !state.ngs); $('ngsSinceR').value = state.ngsMin;
   $('ngsSinceT').textContent = state.ngsMin ? `Recovered since ${NGS_SINCE[state.ngsMin]}` : 'Recovered since: any year';
@@ -1402,6 +1511,7 @@ function closeUi(name) {
   else if (name === 'menu') $('menu').classList.add('hidden');
   else if (name === 'layers') $('layersOv').classList.add('hidden');
   else if (name === 'about') $('disclaimer').classList.add('hidden');
+  else if (name === 'offline') $('offline').classList.add('hidden');
   else if (name === 'pick') $('pickOv').classList.add('hidden');
 }
 window.addEventListener('popstate', e => {
@@ -1452,10 +1562,16 @@ function wire() {
   try { history.replaceState({ slh: 0 }, ''); } catch (e) { /* ignore */ }
   $('tabMapBtn').onclick = goMap;
   $('tabListBtn').onclick = goList;
-  $('menuBtn').onclick = () => { if (nav.stack.includes('menu')) closeMenu(); else { syncGoto(); renderMenu(); openUi('menu'); } };
+  $('menuBtn').onclick = () => { if (nav.stack.includes('menu')) closeMenu(); else { state.goOpen = curSrc() === 'entered'; syncGoto(); renderMenu(); openUi('menu'); } };
+  $('goRow').onclick = () => { state.goOpen = !state.goOpen; renderGoto(); };
+  $('optAllCty').onchange = () => { state.allCty = $('optAllCty').checked; fillGoto(+$('gTwp').value || 0, $('gRge').value, +$('gSec').value || 0); renderGoto(); };
+  $('gRge').onchange = $('gSec').onchange = () => { $('gotoMsg').classList.add('hidden'); updateGoBtn(); };
+  $('mOffline').onclick = () => { pushUi('offline'); renderOffline(); $('offline').classList.remove('hidden'); };
+  $('oClose').onclick = () => { if (!unwind('offline')) $('offline').classList.add('hidden'); };
+  $('oList').onchange = e => { const c = e.target.dataset && e.target.dataset.c; if (c) setPinned(c, e.target.checked); };
   $('menu').onclick = e => { if (e.target === $('menu')) closeMenu(); };
   $('mAbout').onclick = () => { pushUi('about'); showDisclaimer('about'); };           // opens over the menu, so Close or Back returns to it
-  $('gTwp').onchange = () => fillGoto(+$('gTwp').value, $('gRge').value, +$('gSec').value);
+  $('gTwp').onchange = () => fillGoto(+$('gTwp').value || 0, $('gRge').value, +$('gSec').value || 0);
   $('gotoGo').onclick = doGoto;
   for (const b of $('srcSeg').children) b.onclick = () => chooseSrc(b.dataset.src);
   $('pickCancel').onclick = () => { state.pickMode = false; renderMap(); };

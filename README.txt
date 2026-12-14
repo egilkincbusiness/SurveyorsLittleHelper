@@ -1,4 +1,4 @@
-Surveyor's Little Helper - SLH-v0.21
+Surveyor's Little Helper - SLH-v0.22
 Put every file in this folder at the top level of your GitHub repository (keep the data and icons folders).
 data/townships.json and data/ngs.json are included. ngs.json has Knox County marks only so far.
 To add Cedar: download Cedar from the NGS datasheets page, then run  python convert_ngs.py knox.zip cedar.zip  and replace data/ngs.json.

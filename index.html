@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.21">
+<link rel="stylesheet" href="style.css?v=0.22">
 </head>
 <body>
 
@@ -117,14 +117,19 @@
       <button type="button" data-src="tap" role="radio">Tapped Location</button>
     </div>
     <div id="gpsNote" class="note hidden"></div>
-    <div class="slabel">Go to a Section…</div>
-    <div id="gotoRow">
-      <label>Section<select id="gSec"></select></label>
-      <label>Township<select id="gTwp"></select></label>
-      <label>Range<select id="gRge"></select></label>
+    <button type="button" id="goRow" aria-expanded="false"><span id="goRowT">Go to a section</span><span id="goChev" aria-hidden="true">▸</span></button>
+    <div id="goBody" class="hidden">
+      <div id="gotoRow">
+        <label>Section<select id="gSec"></select></label>
+        <label>Township<select id="gTwp"></select></label>
+        <label>Range<select id="gRge"></select></label>
+      </div>
+      <div id="gotoLine2">
+        <label id="allCty"><input type="checkbox" id="optAllCty"><span>All counties<small id="allCtyTag">Archived only</small></span></label>
+        <button type="button" id="gotoGo" class="primary" disabled>Go</button>
+      </div>
+      <div id="gotoMsg" class="note hidden"></div>
     </div>
-    <div id="gotoMsg" class="note hidden"></div>
-    <button type="button" id="gotoGo" class="primary">Go</button>
     <div class="mhead">Show On Map</div>
     <label class="mrow"><input type="checkbox" id="lyTown"><span>Towns</span></label>
     <label class="mrow"><input type="checkbox" id="lyRoads"><span>Roads</span></label>
@@ -139,6 +144,7 @@
     <label class="mrow"><input type="checkbox" id="lyBlm"><span>BLM Plats<small>Bureau of Land Management Resurvey Plats</small></span></label>
     <label class="mrow"><input type="checkbox" id="lySso"><span>SSO Plats<small>State Surveyor's Office Plats</small></span></label>
     <label class="mrow"><input type="checkbox" id="optNames"><span>Show Surveyor Names<small>Adds the last name to the license number.</small></span></label>
+    <button id="mOffline" role="menuitem" class="mheadBtn">Offline Counties<small id="offSum"></small></button>
     <button id="mAbout" role="menuitem" class="mheadBtn">About &amp; Disclaimer</button>
     <div id="dataInfo"></div>
   </div>
@@ -153,6 +159,15 @@
     <input type="search" id="pickQ" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div id="pickList"></div>
     <div id="pickFoot"><button id="pickClear" class="link">Clear</button><button id="pickAll" class="link"></button><button id="pickApply" class="primary"></button></div>
+  </div>
+</div>
+
+<div id="offline" class="overlay hidden">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="oTitle">
+    <h2 id="oTitle">Offline Counties</h2>
+    <p class="small">County data (survey lists, section outlines, roads) is kept on this phone so those counties open faster. Checked counties are always kept. The 6 counties you used most recently are kept automatically. Survey PDFs and map pictures are never saved, and the app itself still needs a connection to open.</p>
+    <div id="oList"></div>
+    <button id="oClose" class="primary">Close</button>
   </div>
 </div>
 
@@ -176,6 +191,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.21"></script>
+<script src="app.js?v=0.22"></script>
 </body>
 </html>
