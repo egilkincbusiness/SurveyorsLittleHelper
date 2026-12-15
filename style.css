@@ -346,3 +346,9 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
 .orow.dis{color:#9aa5a0}
 .orow.dis input{visibility:hidden}
 .ohead{padding:8px 4px 4px;font-size:12px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--mut)}
+
+/* v0.23 */
+.orow input.auto{accent-color:#9bb5a6;opacity:.75}
+.orow input.kept{accent-color:var(--g)}
+#oClear{display:block;margin:2px 0 4px;padding:6px 0;border:0;background:none;color:var(--g);font-weight:700;font-size:15px;text-decoration:underline;text-align:left}
+#oClear.hidden{display:none}

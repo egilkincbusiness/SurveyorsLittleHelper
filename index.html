@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.22">
+<link rel="stylesheet" href="style.css?v=0.23">
 </head>
 <body>
 
@@ -125,7 +125,7 @@
         <label>Range<select id="gRge"></select></label>
       </div>
       <div id="gotoLine2">
-        <label id="allCty"><input type="checkbox" id="optAllCty"><span>All counties<small id="allCtyTag">Archived only</small></span></label>
+        <label id="allCty"><input type="checkbox" id="optAllCty"><span>All counties<small id="allCtyTag">Saved only</small></span></label>
         <button type="button" id="gotoGo" class="primary" disabled>Go</button>
       </div>
       <div id="gotoMsg" class="note hidden"></div>
@@ -165,7 +165,9 @@
 <div id="offline" class="overlay hidden">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="oTitle">
     <h2 id="oTitle">Offline Counties</h2>
-    <p class="small">County data (survey lists, section outlines, roads) is kept on this phone so those counties open faster. Checked counties are always kept. The 6 counties you used most recently are kept automatically. Survey PDFs and map pictures are never saved, and the app itself still needs a connection to open.</p>
+    <p class="small">County data (survey lists, section outlines, roads) is kept on this phone so those counties open faster. Counties with a solid check are always kept. The 6 counties you used most recently are kept automatically. Survey PDFs and map pictures are never saved, and the app itself still needs a connection to open.</p>
+    <p class="small" id="oLegend">Empty box: not saved. Light check: saved automatically, and may be replaced as you use other counties. Solid check: kept, never replaced.</p>
+    <button type="button" id="oClear" class="link">Clear saved counties</button>
     <div id="oList"></div>
     <button id="oClose" class="primary">Close</button>
   </div>
@@ -191,6 +193,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.22"></script>
+<script src="app.js?v=0.23"></script>
 </body>
 </html>

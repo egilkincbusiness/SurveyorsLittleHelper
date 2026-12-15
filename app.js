@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.22';
+const VERSION = 'SLH-v0.23';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -277,12 +277,19 @@ function renderOffline() {
   const d0 = (D.index.collected || '').slice(0, 10);
   const day = d0 ? new Date(d0 + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
   const row = c => {
-    const sv = m[c.name], state_ = sv ? (sv.pin ? 'Saved' : 'Saved automatically') : 'Not saved';
-    return `<label class="orow"><input type="checkbox" data-c="${esc(c.name)}"${sv && sv.pin ? ' checked' : ''}${canSave() ? '' : ' disabled'}><span>${esc(c.name)}<small>${state_} · ${mb(c.bytes)} · collected ${esc(day)}</small></span></label>`;
+    const sv = m[c.name], txt = sv ? (sv.pin ? 'Kept' : 'Saved automatically') : 'Not saved';
+    return `<label class="orow"><input type="checkbox" data-c="${esc(c.name)}" class="${sv ? (sv.pin ? 'kept' : 'auto') : ''}"${sv ? ' checked' : ''}${canSave() ? '' : ' disabled'}><span>${esc(c.name)}<small>${txt} · ${mb(c.bytes)} · collected ${esc(day)}</small></span></label>`;
   };
   const rest = NE_COUNTIES.filter(n => !have.has(n));
-  $('oList').innerHTML = '<div class="ohead">Available</div>' + D.index.counties.slice().sort((a, b) => a.name.localeCompare(b.name)).map(row).join('') +
-    '<div class="ohead">Not available yet</div>' + rest.map(n => `<div class="orow dis"><span>${esc(n)}<small>Not available yet</small></span></div>`).join('');
+  const head = t => rest.length && D.index.counties.length ? `<div class="ohead">${t}</div>` : '';          // headings only while some counties are still missing
+  $('oList').innerHTML = head('Available') + D.index.counties.slice().sort((a, b) => a.name.localeCompare(b.name)).map(row).join('') +
+    (rest.length ? head('Not available yet') + rest.map(n => `<div class="orow dis"><span>${esc(n)}<small>Not available yet</small></span></div>`).join('') : '');
+  $('oClear').classList.toggle('hidden', !Object.keys(m).length);
+}
+async function clearSaved() {
+  if (!confirm('Remove all saved county data from this phone? Counties are downloaded again when you need them.')) return;
+  try { await caches.delete(CACHE); } catch (e) { /* ignore */ }
+  putSaved({}); renderOffline(); renderOfflineSum(); toast('Saved counties cleared');
 }
 function requestCounties(names) {                 // used while searching: draw what is loaded now, redraw when the rest arrives
   const todo = names.filter(n => D.indexBy.has(n) && !D.loaded.has(n) && !D.loading.has(n) && !(D.failed.has(n) && Date.now() - D.failed.get(n) < 15000));
@@ -605,7 +612,8 @@ const rgeVal = r => (r.slice(-1) === 'W' ? -1 : 1) * parseInt(r);
 function gotoOptions() {
   const tw = new Map();
   if (state.allCty) { for (const t of ALL_TWPS) tw.set(t, new Set(ALL_RGES)); return tw; }
-  for (const c of D.index.counties) for (const [t, r] of c.tr) { if (!tw.has(t)) tw.set(t, new Set()); tw.get(t).add(r); }   // from the index: every collected county, loaded or not
+  const mine = new Set([...Object.keys(savedMap()), ...D.loaded]);        // counties saved on this phone (plus any already open this session)
+  for (const c of D.index.counties) if (mine.has(c.name)) for (const [t, r] of c.tr) { if (!tw.has(t)) tw.set(t, new Set()); tw.get(t).add(r); }
   return tw;
 }
 function fillGoto(twp, rge, secN) {             // twp 0, rge '' and secN 0 mean "Pick one"
@@ -636,7 +644,7 @@ function renderGoto() {
   $('goChev').textContent = state.goOpen ? '▾' : '▸';
   $('goRow').setAttribute('aria-expanded', state.goOpen);
   $('optAllCty').checked = state.allCty;
-  $('allCtyTag').textContent = state.allCty ? 'All counties' : 'Archived only';
+  $('allCtyTag').textContent = state.allCty ? 'All counties' : 'Saved only';
 }
 async function doGoto() {
   const t = +$('gTwp').value, rr = $('gRge').value, n = +$('gSec').value;
@@ -644,7 +652,7 @@ async function doGoto() {
   const rge = parseInt(rr), dir = rr.slice(-1);
   store('slhGoto', JSON.stringify({ t, r: rr, n }));
   const msg = m => { $('gotoMsg').textContent = m; $('gotoMsg').classList.remove('hidden'); };
-  const nope = `S${n}-T${t}N-R${rr} isn't archived yet.`;
+  const nope = `S${n}-T${t}N-R${rr} isn't available yet.`;
   const holders = D.index.counties.filter(c => c.tr.some(([tt, r]) => tt === t && r === rr)).map(c => c.name);
   if (!holders.length) { msg(nope); return; }
   if (holders.some(h => !D.loaded.has(h))) {
@@ -1568,7 +1576,13 @@ function wire() {
   $('gRge').onchange = $('gSec').onchange = () => { $('gotoMsg').classList.add('hidden'); updateGoBtn(); };
   $('mOffline').onclick = () => { pushUi('offline'); renderOffline(); $('offline').classList.remove('hidden'); };
   $('oClose').onclick = () => { if (!unwind('offline')) $('offline').classList.add('hidden'); };
-  $('oList').onchange = e => { const c = e.target.dataset && e.target.dataset.c; if (c) setPinned(c, e.target.checked); };
+  $('oList').onclick = e => {                       // empty -> kept; kept <-> saved automatically
+    const c = e.target.dataset && e.target.dataset.c; if (!c) return;
+    e.preventDefault();
+    const sv = savedMap()[c];
+    setPinned(c, !(sv && sv.pin));
+  };
+  $('oClear').onclick = clearSaved;
   $('menu').onclick = e => { if (e.target === $('menu')) closeMenu(); };
   $('mAbout').onclick = () => { pushUi('about'); showDisclaimer('about'); };           // opens over the menu, so Close or Back returns to it
   $('gTwp').onchange = () => fillGoto(+$('gTwp').value || 0, $('gRge').value, +$('gSec').value || 0);
@@ -1624,11 +1638,10 @@ function wire() {
     const b = e.target.closest('[data-multi]'); if (!b) return;
     $('sh' + b.dataset.multi).classList.toggle('hidden');
   };
-  $('recenter').onclick = () => {
-    if (state.center && state.gps) {
-      state.loc = { lat: state.gps.lat, lon: state.gps.lon, acc: 0, source: 'center' };
-      state.selected = null; state.selMark = null; state.needFit = true; refresh();
-    } else fitView();
+  $('recenter').onclick = () => {                 // from Map Center, a section you entered or a tapped spot: go back to GPS; already on GPS: re-center the view
+    if (curSrc() === 'gps') { fitView(); return; }
+    if (state.gpsBlocked) { toast(GPS_OFF); return; }
+    chooseSrc('gps');
   };
   for (const r of document.querySelectorAll('input[name=bm]')) r.onchange = () => {
     state.basemap = r.value; store('slhBase2', r.value); applyBasemap(); renderMenu();
