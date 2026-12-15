@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=0.23">
+<link rel="stylesheet" href="style.css?v=0.24">
 </head>
 <body>
 
@@ -167,6 +167,7 @@
     <h2 id="oTitle">Offline Counties</h2>
     <p class="small">County data (survey lists, section outlines, roads) is kept on this phone so those counties open faster. Counties with a solid check are always kept. The 6 counties you used most recently are kept automatically. Survey PDFs and map pictures are never saved, and the app itself still needs a connection to open.</p>
     <p class="small" id="oLegend">Empty box: not saved. Light check: saved automatically, and may be replaced as you use other counties. Solid check: kept, never replaced.</p>
+    <p id="oWarn" class="note hidden"></p>
     <button type="button" id="oClear" class="link">Clear saved counties</button>
     <div id="oList"></div>
     <button id="oClose" class="primary">Close</button>
@@ -193,6 +194,6 @@
 </div>
 
 <script src="config.js"></script>
-<script src="app.js?v=0.23"></script>
+<script src="app.js?v=0.24"></script>
 </body>
 </html>

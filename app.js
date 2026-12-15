@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.23';
+const VERSION = 'SLH-v0.24';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -45,7 +45,7 @@ const state = {
   gpsBlocked: false,    // location permission turned off for this site/app
 };
 const D = { sections: [], byKey: new Map(), surveys: [], bySec: new Map(), roster: {}, meta: {}, townships: [], cities: [], towns: [], counties: [], states: [], marks: null, townSv: new Map(), roads: [], platBySec: new Map(), nPlats: 0, yMin: 1995, yMax: 2026,
-  index: null, loaded: new Set(), loading: new Map(), failed: new Map(), surveyById: new Map(), platById: new Map(), unmappedKeys: new Set(), hasRoads: false };
+  index: null, loaded: new Set(), loading: new Map(), failed: new Map(), surveyById: new Map(), platById: new Map(), unmappedKeys: new Set(), hasRoads: false, saving: new Set(), saveFail: new Map(), saveErr: '' };
 let V = null;           // last computed view
 let watchId = null;
 
@@ -179,6 +179,7 @@ async function loadData() {
   }
   D.meta = { collected: idx.collected };
   await ensureCounties(defaultCounties());
+  verifySaved();
 }
 
 /* ---------- county files: loaded when a search needs them, never twice ---------- */
@@ -220,7 +221,7 @@ async function fetchCounty(e) {
   const r = await fetch(urlOf(e), { cache: 'no-cache' });
   if (!r.ok) throw new Error(e.file + ' ' + r.status);
   const copy = r.clone(), j = await r.json();
-  if (canSave()) saveCounty(e, copy).catch(() => { /* storage full or blocked: the county still works, it just isn't kept */ });
+  if (canSave()) saveCounty(e, copy).catch(err => { D.saveErr = String((err && err.message) || err); refreshOfflineUi(); });   // the county still works, it just isn't kept
   return j;
 }
 async function saveCounty(e, resp) {
@@ -230,8 +231,38 @@ async function saveCounty(e, resp) {
   m[e.name] = { pin: fresh ? false : !!m[e.name].pin, t: Date.now(), v: verOf(e) };
   putSaved(m);
   await enforceRotation();
+  D.saveErr = '';
   if (fresh && savedMap()[e.name] && !savedMap()[e.name].pin) toast(`Saving ${e.name} County to this phone`);
-  renderOfflineSum();
+  refreshOfflineUi();
+}
+function refreshOfflineUi() { renderOfflineSum(); if ($('offline') && !$('offline').classList.contains('hidden')) renderOffline(); }
+/* a county can be open in memory without being saved (after "Clear saved counties", or once it rotated out): save it when a search touches it */
+let lastSaveCheck = 0;
+function ensureSaved(names) {
+  if (!canSave() || Date.now() - lastSaveCheck < 2000) return;
+  lastSaveCheck = Date.now();
+  const m = savedMap();
+  for (const n of names) if (D.loaded.has(n) && !m[n]) trySave(D.indexBy.get(n));
+}
+function trySave(e) {
+  if (!e || D.saving.has(e.name)) return;
+  const f = D.saveFail.get(e.name); if (f && Date.now() - f < 60000) return;      // after a failure, wait a minute before trying again
+  D.saving.add(e.name);
+  fetch(urlOf(e), { cache: 'no-cache' })
+    .then(r => { if (!r.ok) throw new Error('server answered ' + r.status); return saveCounty(e, r); })
+    .then(() => D.saveFail.delete(e.name))
+    .catch(err => { D.saveFail.set(e.name, Date.now()); D.saveErr = String((err && err.message) || err); })
+    .finally(() => { D.saving.delete(e.name); refreshOfflineUi(); });
+}
+async function verifySaved() {                    // forget counties the browser has quietly removed from its storage
+  if (!canSave()) return;
+  const gone = [];
+  try {
+    const c = await caches.open(CACHE);
+    for (const k of Object.keys(savedMap())) { const e = D.indexBy.get(k); if (!e || !(await c.match(urlOf(e)))) gone.push(k); }
+  } catch (err) { return; }
+  if (gone.length) { const m = savedMap(); for (const k of gone) delete m[k]; putSaved(m); }       // re-read first, so a save that finished meanwhile is kept
+  refreshOfflineUi();
 }
 async function enforceRotation() {
   const m = savedMap();
@@ -272,6 +303,8 @@ function renderOfflineSum() {
   el.textContent = !canSave() ? 'Not available in this browser' : n ? `${n} saved` : 'None saved yet';
 }
 function renderOffline() {
+  const w = !canSave() ? "This browser can't keep county data on the phone, so counties download each time." : D.saveErr ? `Counties could not be saved on this phone (${D.saveErr}). They still work, but they download each time.` : '';
+  $('oWarn').textContent = w; $('oWarn').classList.toggle('hidden', !w);
   const m = savedMap(), have = new Set(D.index.counties.map(c => c.name));
   const mb = b => (b / 1048576).toFixed(1) + ' MB';
   const d0 = (D.index.collected || '').slice(0, 10);
@@ -458,7 +491,7 @@ function compute() {
     }
     // county files are fetched when a search reaches them; what is loaded is drawn now, the rest when it arrives
     requestCounties(touched.size ? [...touched] : nearby);
-    markUsed([...touched]);
+    markUsed([...touched]); ensureSaved([...touched]);
   }
   const dPad = hasLoc ? (Math.max(R, 8 * MI) + 2000) / 111000 : 0, dPadLon = dPad / Math.cos(ref.lat * Math.PI / 180);
   for (const s of D.sections) {
@@ -1574,7 +1607,7 @@ function wire() {
   $('goRow').onclick = () => { state.goOpen = !state.goOpen; renderGoto(); };
   $('optAllCty').onchange = () => { state.allCty = $('optAllCty').checked; fillGoto(+$('gTwp').value || 0, $('gRge').value, +$('gSec').value || 0); renderGoto(); };
   $('gRge').onchange = $('gSec').onchange = () => { $('gotoMsg').classList.add('hidden'); updateGoBtn(); };
-  $('mOffline').onclick = () => { pushUi('offline'); renderOffline(); $('offline').classList.remove('hidden'); };
+  $('mOffline').onclick = () => { pushUi('offline'); renderOffline(); $('offline').classList.remove('hidden'); verifySaved(); };
   $('oClose').onclick = () => { if (!unwind('offline')) $('offline').classList.add('hidden'); };
   $('oList').onclick = e => {                       // empty -> kept; kept <-> saved automatically
     const c = e.target.dataset && e.target.dataset.c; if (!c) return;
