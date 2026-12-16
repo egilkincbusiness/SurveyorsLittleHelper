@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.24';
+const VERSION = 'SLH-v0.25';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -30,6 +30,7 @@ const state = {
   center: false,        // search from map center instead of GPS
   basemap: ['sections', 'map', 'sat'].includes(store('slhBase2')) ? store('slhBase2') : 'map',
   ngs: store('slhNgs') === '1',
+  cor: store('slhCor') === '1',          // SSO PLSS corners (yellow squares)
   ngsMin: Math.max(0, Math.min(6, +store('slhNgsMin') || 0)),   // index into NGS_SINCE: hide marks not recovered since that year
   glo: store('slhGlo') !== '0',          // GLO plats (original survey plats, 1800s)
   blm: store('slhBlm') !== '0',          // BLM resurvey plats
@@ -442,6 +443,18 @@ function townshipAt(lon, lat) {              // a town if inside one, otherwise 
     if (lon >= t.bbox[0] && lon <= t.bbox[2] && lat >= t.bbox[1] && lat <= t.bbox[3] && inPolys(lon, lat, t.polys)) return t.name.replace(/^City of /, '');
   return null;
 }
+async function loadCorners() {
+  if (D.corners !== undefined && D.corners !== null) return;
+  D.corners = [];
+  try {
+    const r = await fetch('data/corners.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error('missing');
+    const j = await r.json();
+    D.corners = j.pts || [];
+    D.corFile = true;
+  } catch (e) { D.corFile = false; D.corners = null; }
+  refresh();
+}
 async function loadNgs() {
   if (D.marks !== null) return;
   D.marks = [];
@@ -619,7 +632,11 @@ function onPos(p) {
     move = Math.hypot(dx, dy) > 15 || n.acc < o.acc * 0.6;
   }
   state.gpsMsg = '';
-  if (move) { state.loc = n; state.needFit = true; refresh(); }
+  if (move) {
+    if (o && o.source === 'gps') state.rebase = true;             // you walked: keep the center on you, keep the zoom you chose
+    else state.needFit = true;                                      // first fix: fit the search radius
+    state.loc = n; refresh();
+  }
 }
 const GPS_OFF = 'GPS Location Permissions is turned off. Allow it for this site/app, or choose a different option.';
 function onPosErr(e) {
@@ -964,7 +981,7 @@ function renderMenu() {
   }
   if (!state.gpsBlocked) $('gpsNote').classList.add('hidden');
   renderGoto(); renderOfflineSum();
-  $('lyNgs').checked = state.ngs;
+  $('lyNgs').checked = state.ngs; $('lyCor').checked = state.cor;
   $('ngsSince').classList.toggle('hidden', !state.ngs); $('ngsSinceR').value = state.ngsMin;
   $('ngsSinceT').textContent = state.ngsMin ? `Recovered since ${NGS_SINCE[state.ngsMin]}` : 'Recovered since: any year';
   for (const k of ['glo', 'blm', 'sso']) $('ly' + k[0].toUpperCase() + k.slice(1)).checked = state[k];
@@ -977,6 +994,9 @@ function renderMenu() {
   const nn = $('ngsNote');
   nn.classList.toggle('hidden', !(state.ngs && D.marks !== null && !D.ngsFile));
   nn.textContent = 'The monument file is not installed yet (data/ngs.json).';
+  const cn = $('corNote');
+  cn.classList.toggle('hidden', !(state.cor && D.corners === null && D.corFile === false));
+  cn.textContent = 'The corner file is not installed yet (data/corners.json).';
   const m = D.meta;
   const nc = D.index.counties.length, ld = D.loaded.size;
   $('dataInfo').innerHTML = `${VERSION}. Survey list collected ${esc((m.collected || '').slice(0, 10))}. ${nc} count${nc > 1 ? 'ies' : 'y'} available; ${ld} loaded so far (${m.nSurveys.toLocaleString()} surveys by section, ${(D.nTownSv || 0).toLocaleString()} by town, ${m.nSections.toLocaleString()} section outlines).` +
@@ -1192,7 +1212,14 @@ function renderMap() {
   const minY = NGS_SINCE[state.ngsMin];
   if (state.ngs && D.marks) for (const m of D.marks) {
     if (minY) { const yr = +(/^\d{4}/.test(m.lastRecovered || '') ? m.lastRecovered.slice(0, 4) : 0); if (!yr || yr < minY) continue; }
-    const p = mapRef.fwd(m.lon, m.lat); markPts.push({ m, x: p[0], y: -p[1] }); }
+    const p = mapRef.fwd(m.lon, m.lat); markPts.push({ m, id: m.pid, kind: 'ngs', x: p[0], y: -p[1] }); }
+  if (state.cor && D.corners && V && V.ref) {
+    const la = V.ref.lat, lo = V.ref.lon, dl = 0.6, dn = 0.6 / Math.cos(la * Math.PI / 180);     // only points near the search spot (about 40 mi)
+    for (const c of D.corners) {
+      if (c[1] < la - dl || c[1] > la + dl || c[2] < lo - dn || c[2] > lo + dn) continue;
+      const p = mapRef.fwd(c[2], c[1]); markPts.push({ m: c, id: 'sso:' + c[0] + ':' + c[3], kind: 'cor', x: p[0], y: -p[1] });
+    }
+  }
   if (state.rebase) { state.rebase = false; view.cx = 0; view.cy = 0; }
   if (state.needFit) { state.needFit = false; fitView(); } else { sizeMap(); applyView(); }
   updateMapInfo();
@@ -1381,15 +1408,22 @@ function drawLabels() {
     e.setAttribute('class', 'ctyName'); e.textContent = t.label;
     g.append(bg, e); gLabels.appendChild(g);
   }
-  if (state.ngs && px >= 12) {
+  if (markPts.length && px >= 12) {
     let n = 0;
     for (const q of markPts) {
       const x = sx(q.x), y = sy(q.y);
       if (x < -12 || y < -12 || x > W + 12 || y > H + 12) continue;
-      if (++n > 600) break;
-      const t = document.createElementNS(NS, 'polygon');
-      t.setAttribute('points', `${x},${y - 9} ${x - 8},${y + 6} ${x + 8},${y + 6}`);
-      t.setAttribute('class', 'mk' + (state.selMark === q.m.pid ? ' sel' : ''));
+      if (++n > 900) break;
+      let t;
+      if (q.kind === 'cor') {                                   // SSO corner: square, same footprint as the NGS triangle
+        t = document.createElementNS(NS, 'rect');
+        t.setAttribute('x', x - 7.5); t.setAttribute('y', y - 9); t.setAttribute('width', 15); t.setAttribute('height', 15);
+        t.setAttribute('class', 'ck' + (state.selMark === q.id ? ' sel' : ''));
+      } else {
+        t = document.createElementNS(NS, 'polygon');
+        t.setAttribute('points', `${x},${y - 9} ${x - 8},${y + 6} ${x + 8},${y + 6}`);
+        t.setAttribute('class', 'mk' + (state.selMark === q.id ? ' sel' : ''));
+      }
       gLabels.appendChild(t);
     }
   }
@@ -1421,11 +1455,31 @@ function drawLabels() {
 const CARD = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 function updateMapInfo() {
   const box = $('mapInfo');
-  const mk = state.selMark && markPts.find(q => q.m.pid === state.selMark);
+  const mk = state.selMark && markPts.find(q => q.id === state.selMark);
   $('miList').classList.toggle('hidden', !!mk);
   if (!mk) $('miExtra').classList.add('hidden');
   $('miSheet').classList.toggle('hidden', !mk); $('miNav').classList.toggle('hidden', !mk);
+  if (mk && mk.kind === 'cor') {
+    const c = mk.m, dx = mk.x, dn = -mk.y, d = Math.hypot(dx, dn);
+    const dir = CARD[Math.round(((Math.atan2(dx, dn) * 180 / Math.PI + 360) % 360) / 45) % 8];
+    const far = d < 0.1 * MI ? `${Math.round(d * FT)} ft` : `${(d / MI).toFixed(1)} mi`;
+    const m = /^(NE|NW|SE|SW|N|E|S|W|C)(\d{1,2})\s+T(\d+)N\s?R(\d+)([EW])$/i.exec(c[3]);
+    const KIND = { NE: 'NE corner', NW: 'NW corner', SE: 'SE corner', SW: 'SW corner', N: 'North quarter corner', E: 'East quarter corner', S: 'South quarter corner', W: 'West quarter corner', C: 'Center of section' };
+    $('miTitle').textContent = m ? `SSO corner: ${KIND[m[1].toUpperCase()]}, Section ${+m[2]}` : `SSO corner: ${c[3] || c[0]}`;
+    $('miCount').textContent = `${c[0]} · ${far} ${dir} of ${state.center ? 'the map center' : 'you'}`;
+    const bits = [];
+    if (m) bits.push(`T${+m[3]}N R${+m[4]}${m[5].toUpperCase()}`);
+    if (c[4]) bits.push(`Submitted by ${c[4]}${c[5] ? ', ' + c[5] : ''}`);
+    if (c[6]) bits.push(`Ellipsoid height ${Math.round(c[6] * FT).toLocaleString()} ft (published)`);
+    bits.push('Approximate position');
+    $('miExtra').textContent = bits.join(' · ');
+    $('miExtra').classList.remove('hidden');
+    $('miSheet').textContent = 'SSO page'; $('miSheet').href = 'https://sso.nebraska.gov/nescdb/nesc.html';
+    $('miNav').href = `https://www.google.com/maps/dir/?api=1&destination=${c[1]},${c[2]}`;
+    box.classList.remove('hidden'); return;
+  }
   if (mk) {
+    $('miSheet').textContent = 'Datasheet';
     const m = mk.m, dx = mk.x, dn = -mk.y, d = Math.hypot(dx, dn);
     const dir = CARD[Math.round(((Math.atan2(dx, dn) * 180 / Math.PI + 360) % 360) / 45) % 8];
     const far = d < 0.1 * MI ? `${Math.round(d * FT)} ft` : `${(d / MI).toFixed(1)} mi`;
@@ -1522,14 +1576,14 @@ function mapTap(clientX, clientY) {
     setManual(mapRef.lat0 + y / mapRef.ky, mapRef.lon0 + x / mapRef.kx);
     return;
   }
-  if (state.ngs && markPts.length) {
+  if (markPts.length) {
     const lx = clientX - r.left, ly = clientY - r.top;
     let best = null, bd = 26;
     for (const q of markPts) {
       const d = Math.hypot(view.W / 2 + (q.x - view.cx) * view.s - lx, view.H / 2 + (q.y - view.cy) * view.s - 3 - ly);
       if (d < bd) { bd = d; best = q; }
     }
-    if (best) { state.selMark = best.m.pid; state.selected = null; drawLabels(); updateMapInfo(); return; }
+    if (best) { state.selMark = best.id; state.selected = null; drawLabels(); updateMapInfo(); return; }
   }
   let hit = null;
   const tl = mapRef.lon0 + x / mapRef.kx, tb = mapRef.lat0 + y / mapRef.ky;
@@ -1686,6 +1740,10 @@ function wire() {
   for (const k of ['glo', 'blm', 'sso']) $('ly' + k[0].toUpperCase() + k.slice(1)).onchange = e => {
     state[k] = e.target.checked; store('slh' + k[0].toUpperCase() + k.slice(1), state[k] ? '1' : '0'); state.shown = PAGE; refresh();
   };
+  $('lyCor').onchange = e => {
+    state.cor = e.target.checked; store('slhCor', state.cor ? '1' : '0');
+    state.selMark = null; if (state.cor) loadCorners(); refresh();
+  };
   $('ngsSinceR').oninput = e => { state.ngsMin = +e.target.value; store('slhNgsMin', String(state.ngsMin)); state.selMark = null; refresh(); };
   $('lyRoads').onchange = e => { state.roads = e.target.checked; store('slhRoads', state.roads ? '1' : '0'); applyBasemap(); };
   $('lyTown').onchange = e => { state.towns = e.target.checked; store('slhTown', state.towns ? '1' : '0'); refresh(); };
@@ -1732,6 +1790,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   checkVersion();
   applyBasemap();
   if (state.ngs) loadNgs();
+  if (state.cor) loadCorners();
   const q = new URLSearchParams(location.search);
   const lat = parseFloat(q.get('lat')), lon = parseFloat(q.get('lon'));
   if (isFinite(lat) && isFinite(lon)) { state.mode = 'manual'; state.loc = { lat, lon, acc: 0, source: 'manual' }; state.needFit = true; }

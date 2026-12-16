@@ -1,4 +1,4 @@
-Surveyor's Little Helper - SLH-v0.24
+Surveyor's Little Helper - SLH-v0.25
 Put every file in this folder at the top level of your GitHub repository (keep the data and icons folders).
 data/townships.json and data/ngs.json are included. ngs.json has Knox County marks only so far.
 To add Cedar: download Cedar from the NGS datasheets page, then run  python convert_ngs.py knox.zip cedar.zip  and replace data/ngs.json.
@@ -50,3 +50,5 @@ roads, plats) are no longer part of the app. To rebuild the county files after a
 A survey that touches two counties is stored in both files; the app keeps one copy.
 The disclaimer is shown on first use, then again once a year, and again whenever DISC_VERSION in app.js is raised.
 To change the version number everywhere in one step:  python set_version.py 0.22 .   (run it inside the app folder; with no number it only checks)
+
+New in v0.25: "SSO PLSS Corners" layer (Menu > Show On Map, off by default): yellow squares with a white border, same size as the NGS triangles, from the State Surveyor's Office corner database (data/corners.json, statewide, 23,479 points, loaded only when the layer is switched on). Tap a square for its corner, section, submitter and year. Rebuild with tools/build_corners.py. In GPS mode, as you move the map re-centers on you but keeps the zoom you chose.
