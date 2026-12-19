@@ -2,7 +2,7 @@
 /* Surveyor's Little Helper, iteration 1.
    GPS -> section -> surveys nearby. No libraries; all geometry runs on the phone. */
 
-const VERSION = 'SLH-v0.25';
+const VERSION = 'SLH-v0.26';
 const ZOOM = { min: 0.004, max: 1.5 };   // zoom-out cap (pixels per meter). Lower min = can zoom out farther; raise the reach when more counties are loaded.
 const CFG = window.SLH_CONFIG || {};
 const MI = 1609.344;          // meters per mile
@@ -1640,7 +1640,7 @@ function goList() { if (state.tab !== 'list') { showTab('list'); pushUi('list');
 function goMap() { if (!unwind('list')) showTab('map'); }
 function closeMenu() { if (!unwind('menu')) $('menu').classList.add('hidden'); }
 // The disclaimer is shown on first use, again once a year, and again whenever its wording changes (raise DISC_VERSION).
-const DISC_VERSION = 2, DISC_DAYS = 365;
+const DISC_VERSION = 3, DISC_DAYS = 365;
 function ackState() {                             // 'ok' | 'first' | 'again'
   let a = null; try { a = JSON.parse(store('slhAck') || 'null'); } catch (e) { a = null; }
   if (!a) return store('slhAccepted') ? 'again' : 'first';   // the older yes/no flag counts as "seen before"
